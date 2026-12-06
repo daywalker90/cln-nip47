@@ -229,12 +229,27 @@ async fn nwc_request_handler(
     };
 
     log::trace!("relay_url:{relay_url} subscription_id:{subscription_id} {event:?}");
+
+    if event.created_at.as_secs() < Timestamp::now().as_secs().saturating_sub(ID_MAX_AGE) {
+        log::debug!("Ignoring historical event {}", event.id);
+        return Ok(());
+    }
+
+    {
+        let mut rpc = plugin.state().rpc_lock.lock().await;
+        if !save_event_id(&mut rpc, event.id.to_hex(), event.created_at).await? {
+            return Ok(());
+        }
+    }
+
     let mut use_nip44 = check_nip44_support(&event);
 
     let request = decrypt_request(&event.content, wallet_keys, &client_pubkey, &mut use_nip44)?;
 
-    let responses = if event.tags.expiration().is_some()
-        && event.tags.expiration().unwrap() < Timestamp::now()
+    let responses = if event
+        .tags
+        .expiration()
+        .is_some_and(|exp| exp < Timestamp::now())
     {
         vec![(
             nip47::Response {
@@ -247,24 +262,7 @@ async fn nwc_request_handler(
             },
             None,
         )]
-    } else if event.created_at.as_secs() < (Timestamp::now().as_secs() - ID_MAX_AGE) {
-        vec![(
-            nip47::Response {
-                result_type: request.method,
-                error: Some(nip47::NIP47Error {
-                    code: nip47::ErrorCode::Other,
-                    message: "Event created too far in the past".to_owned(),
-                }),
-                result: None,
-            },
-            None,
-        )]
     } else {
-        {
-            let mut rpc = plugin.state().rpc_lock.lock().await;
-            save_event_id(&mut rpc, event.id.to_hex(), event.created_at).await?;
-        }
-
         match request.params {
             nip47::RequestParams::PayInvoice(pay_invoice_request) => {
                 pay_invoice_response(plugin.clone(), pay_invoice_request, label).await

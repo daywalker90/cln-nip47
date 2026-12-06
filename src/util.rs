@@ -237,21 +237,34 @@ pub fn is_read_only_nwc(nwc_store: &NwcStore) -> bool {
     false
 }
 
+/// Returns `Ok(true)` if the event id was newly stored, or `Ok(false)` if it
+/// was already recorded in the datastore (CLN error code 1202).
 pub async fn save_event_id(
     rpc: &mut ClnRpc,
     id: String,
     timestamp: Timestamp,
-) -> Result<(), anyhow::Error> {
-    rpc.call_typed(&DatastoreRequest {
-        key: vec![format!("{}-{}", PLUGIN_NAME, ID_STORE), id.clone()],
-        generation: None,
-        hex: None,
-        mode: Some(DatastoreMode::MUST_CREATE),
-        string: Some(timestamp.to_string()),
-    })
-    .await?;
-    log::debug!("stored event id:{id}");
-    Ok(())
+) -> Result<bool, anyhow::Error> {
+    const DATASTORE_MUST_CREATE_EXISTS: i32 = 1202;
+    match rpc
+        .call_typed(&DatastoreRequest {
+            key: vec![format!("{}-{}", PLUGIN_NAME, ID_STORE), id.clone()],
+            generation: None,
+            hex: None,
+            mode: Some(DatastoreMode::MUST_CREATE),
+            string: Some(timestamp.to_string()),
+        })
+        .await
+    {
+        Ok(_) => {
+            log::debug!("stored event id:{id}");
+            Ok(true)
+        }
+        Err(e) if e.code == Some(DATASTORE_MUST_CREATE_EXISTS) => {
+            log::debug!("ignoring duplicate event id:{id}");
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub fn build_capabilities(is_receive_only: bool, plugin: &Plugin<PluginState>) -> (String, String) {
