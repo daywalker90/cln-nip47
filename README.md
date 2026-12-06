@@ -106,14 +106,14 @@ For methods or notifications related to holdinvoices you need v0.3.2+ of [hold](
 * ``list_transactions``
 * ``get_balance``
 * ``get_info`` (no ``block_hash``)
-* ``make_hold_invoice`` (requires [Holdinvoice support](#holdinvoice_support))
-* ``cancel_hold_invoice`` (requires [Holdinvoice support](#holdinvoice_support))
-* ``settle_hold_invoice`` (requires [Holdinvoice support](#holdinvoice_support))
+* ``make_hold_invoice`` (requires [Holdinvoice support](#holdinvoice-support))
+* ``cancel_hold_invoice`` (requires [Holdinvoice support](#holdinvoice-support))
+* ``settle_hold_invoice`` (requires [Holdinvoice support](#holdinvoice-support))
 
 ## Supported NWC notifications
 * ``payment_received``
 * ``payment_sent``
-* ``hold_invoice_accepted`` (requires [Holdinvoice support](#holdinvoice_support))
+* ``hold_invoice_accepted`` (requires [Holdinvoice support](#holdinvoice-support))
 
 ## Supported content encryption:
 * [NIP-04](https://github.com/nostr-protocol/nips/blob/master/04.md)
