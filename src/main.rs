@@ -17,7 +17,7 @@ use cln_rpc::{
         responses::DecodeType,
     },
 };
-use nostr::nips::nip47;
+use nostr::{nips::nip47, types::Timestamp};
 use nwc::run_nwc;
 use nwc_notifications::{payment_received_handler, payment_sent_handler};
 use parse::read_startup_options;
@@ -132,15 +132,16 @@ async fn main() -> Result<(), anyhow::Error> {
     };
     let plugin = confplugin.start(state).await?;
 
-    match check_hold_support(plugin.clone()).await {
+    let hold_supported = match check_hold_support(plugin.clone()).await {
         Ok(()) => {
-            log::info!("Hold support activated, loading pending invoices...");
-            if let Err(e) = load_pending_hold_invoices(plugin.clone()).await {
-                log::error!("Error loading pending hold invoices: {e}");
-            }
+            log::info!("Hold support activated");
+            true
         }
-        Err(e) => log::info!("Hold support not activated: {e}"),
-    }
+        Err(e) => {
+            log::info!("Hold support not activated: {e}");
+            false
+        }
+    };
 
     {
         let mut rpc = plugin.state().rpc_lock.lock().await;
@@ -160,6 +161,13 @@ async fn main() -> Result<(), anyhow::Error> {
                 );
                 return Err(anyhow!(e));
             }
+        }
+    }
+
+    if hold_supported {
+        log::info!("Loading pending hold invoices...");
+        if let Err(e) = load_pending_hold_invoices(plugin.clone()).await {
+            log::error!("Error loading pending hold invoices: {e}");
         }
     }
 
@@ -223,6 +231,10 @@ async fn load_nwcs(plugin: Plugin<PluginState>, rpc: &mut ClnRpc) -> Result<(), 
 }
 
 async fn load_pending_hold_invoices(plugin: Plugin<PluginState>) -> Result<(), anyhow::Error> {
+    if !plugin.option(&OPT_NOTIFICATIONS).unwrap() {
+        return Ok(());
+    }
+
     let mut hold_client = plugin.state().hold_client.lock().clone().unwrap();
     let invoices_request = ListRequest { constraint: None };
     let invoices = hold_client
@@ -231,54 +243,73 @@ async fn load_pending_hold_invoices(plugin: Plugin<PluginState>) -> Result<(), a
         .into_inner()
         .invoices;
 
+    let now = Timestamp::now().as_secs();
     let mut rpc = plugin.state().rpc_lock.lock().await;
 
     for invoice in invoices {
         if invoice.state() == InvoiceState::Accepted || invoice.state() == InvoiceState::Unpaid {
+            let payment_hash_str = hex::encode(&invoice.payment_hash);
             // Bound the accepted handler by the invoice's expiry. The hold
             // plugin has no expired state, so without this it would wait
             // forever on an invoice that expires while Unpaid.
-            let invoice_decoded = rpc
+            let invoice_decoded = match rpc
                 .call_typed(&DecodeRequest {
                     string: invoice.invoice.clone(),
                 })
-                .await?;
+                .await
+            {
+                Ok(decoded) => decoded,
+                Err(e) => {
+                    log::warn!("Skipping hold invoice {payment_hash_str}: decode RPC error: {e}");
+                    continue;
+                }
+            };
 
             if !invoice_decoded.valid {
-                log::warn!(
-                    "Skipping hold invoice {}, could not decode it",
-                    hex::encode(&invoice.payment_hash)
-                );
+                log::warn!("Skipping hold invoice {payment_hash_str}, could not decode it");
                 continue;
             }
 
             let (created_at, expiry) = match invoice_decoded.item_type {
                 DecodeType::BOLT12_INVOICE => (
                     invoice_decoded.invoice_created_at,
-                    invoice_decoded.invoice_relative_expiry.map(u64::from),
+                    invoice_decoded
+                        .invoice_relative_expiry
+                        .map(u64::from)
+                        .or(Some(7200)),
                 ),
                 DecodeType::BOLT11_INVOICE => (invoice_decoded.created_at, invoice_decoded.expiry),
-                _ => continue,
+                other => {
+                    log::warn!(
+                        "Skipping hold invoice {payment_hash_str}: unsupported decoded type {other:?}"
+                    );
+                    continue;
+                }
             };
 
             let (Some(created_at), Some(expiry)) = (created_at, expiry) else {
                 log::warn!(
-                    "Skipping hold invoice {}: missing creation time or expiry",
-                    hex::encode(&invoice.payment_hash)
+                    "Skipping hold invoice {payment_hash_str}: missing creation time or expiry"
                 );
                 continue;
             };
             let expires_at = created_at.saturating_add(expiry);
 
-            log::debug!(
-                "Starting holdinvoice accepted handler for {}",
-                hex::encode(&invoice.payment_hash)
-            );
-            tokio::spawn(holdinvoice_accepted_handler(
-                plugin.clone(),
-                invoice.payment_hash,
-                expires_at,
-            ));
+            if invoice.state() == InvoiceState::Unpaid && expires_at <= now {
+                log::debug!("Skipping already expired unpaid hold invoice {payment_hash_str}");
+                continue;
+            }
+
+            log::debug!("Starting holdinvoice accepted handler for {payment_hash_str}");
+            let plugin_clone = plugin.clone();
+            let payment_hash = invoice.payment_hash;
+            tokio::spawn(async move {
+                if let Err(e) =
+                    holdinvoice_accepted_handler(plugin_clone, payment_hash, expires_at).await
+                {
+                    log::warn!("Error in holdinvoice_accepted_handler for {payment_hash_str}: {e}");
+                }
+            });
         }
     }
 

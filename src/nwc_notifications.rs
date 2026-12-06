@@ -13,6 +13,7 @@ use cln_rpc::{
             ListinvoicesInvoicesStatus,
             ListpaysPays,
             ListpaysPaysStatus,
+            ListpeerchannelsChannelsHtlcsDirection,
         },
     },
     notifications::{InvoicePaymentNotification, SendPaySuccessNotification},
@@ -422,6 +423,10 @@ pub async fn holdinvoice_accepted_handler(
     payment_hash: Vec<u8>,
     expires_at: u64,
 ) -> Result<(), anyhow::Error> {
+    if !plugin.option(&OPT_NOTIFICATIONS).unwrap() {
+        return Ok(());
+    }
+
     let payment_hash_str = hex::encode(&payment_hash);
 
     let mut hold_client = plugin.state().hold_client.lock().clone().unwrap();
@@ -490,10 +495,29 @@ pub async fn holdinvoice_accepted_handler(
         })
         .await?;
 
-    let amount = match invoice_decoded.item_type {
-        cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-            invoice_decoded.invoice_amount_msat.unwrap().msat()
+    if !invoice_decoded.valid {
+        return Err(anyhow!("Invalid invoice decoded for {payment_hash_str}"));
+    }
+
+    let description = match invoice_decoded.item_type {
+        cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => invoice_decoded.offer_description,
+        cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => invoice_decoded.description,
+        _ => return Err(anyhow!("hold plugin did not return an invoice string")),
+    };
+
+    let description_hash = match invoice_decoded.item_type {
+        cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => None,
+        cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
+            invoice_decoded.description_hash.map(|h| h.to_string())
         }
+        _ => return Err(anyhow!("hold plugin did not return an invoice string")),
+    };
+
+    let amount = match invoice_decoded.item_type {
+        cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => invoice_decoded
+            .invoice_amount_msat
+            .ok_or_else(|| anyhow!("missing invoice_amount_msat in decoded bolt12 hold invoice"))?
+            .msat(),
         cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
             if let Some(amt) = invoice_decoded.amount_msat {
                 amt.msat()
@@ -507,21 +531,28 @@ pub async fn holdinvoice_accepted_handler(
 
     let created_at = match invoice_decoded.item_type {
         cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-            Timestamp::from_secs(invoice_decoded.invoice_created_at.unwrap())
+            Timestamp::from_secs(invoice_decoded.invoice_created_at.ok_or_else(|| {
+                anyhow!("missing invoice_created_at in decoded bolt12 hold invoice")
+            })?)
         }
-        cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
-            Timestamp::from_secs(invoice_decoded.created_at.unwrap())
-        }
+        cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => Timestamp::from_secs(
+            invoice_decoded
+                .created_at
+                .ok_or_else(|| anyhow!("missing created_at in decoded bolt11 hold invoice"))?,
+        ),
         _ => return Err(anyhow!("hold plugin did not return an invoice string")),
     };
 
     let expires_at = match invoice_decoded.item_type {
         cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-            created_at
-                + Timestamp::from_secs(u64::from(invoice_decoded.invoice_relative_expiry.unwrap()))
+            let rel_expiry = u64::from(invoice_decoded.invoice_relative_expiry.unwrap_or(7200));
+            created_at + Timestamp::from_secs(rel_expiry)
         }
         cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
-            created_at + Timestamp::from_secs(invoice_decoded.expiry.unwrap())
+            let expiry = invoice_decoded
+                .expiry
+                .ok_or_else(|| anyhow!("missing expiry in decoded bolt11 hold invoice"))?;
+            created_at + Timestamp::from_secs(expiry)
         }
         _ => return Err(anyhow!("hold plugin did not return an invoice string")),
     };
@@ -537,20 +568,40 @@ pub async fn holdinvoice_accepted_handler(
 
     let payment_hash_hash = Sha256::from_str(&payment_hash_str)?;
 
-    let mut lowest_htlc_expiry = u32::MAX;
+    let mut lowest_htlc_expiry: Option<u32> = None;
 
     for peer in list_peer_channels {
         if let Some(htlcs) = peer.htlcs {
             for htlc in htlcs {
-                if htlc.payment_hash != payment_hash_hash {
+                if htlc.direction != ListpeerchannelsChannelsHtlcsDirection::IN
+                    || htlc.payment_hash != payment_hash_hash
+                {
                     continue;
                 }
-                if htlc.expiry < lowest_htlc_expiry {
-                    lowest_htlc_expiry = htlc.expiry;
-                }
+                lowest_htlc_expiry = Some(match lowest_htlc_expiry {
+                    Some(cur) => cur.min(htlc.expiry),
+                    None => htlc.expiry,
+                });
             }
         }
     }
+
+    if lowest_htlc_expiry.is_none() {
+        for htlc in &hold_invoice.htlcs {
+            if let Some(cltv_expiry) = htlc.cltv_expiry.and_then(|c| u32::try_from(c).ok()) {
+                lowest_htlc_expiry = Some(match lowest_htlc_expiry {
+                    Some(cur) => cur.min(cltv_expiry),
+                    None => cltv_expiry,
+                });
+            }
+        }
+    }
+
+    let Some(settle_deadline) = lowest_htlc_expiry else {
+        return Err(anyhow!(
+            "No active incoming HTLC found for accepted hold invoice {payment_hash_str}"
+        ));
+    };
 
     let clients = plugin.state().handles.lock().await;
 
@@ -560,13 +611,13 @@ pub async fn holdinvoice_accepted_handler(
             nip47::HoldInvoiceAcceptedNotification {
                 transaction_type: nip47::TransactionType::Incoming,
                 invoice: hold_invoice.invoice.clone(),
-                description: None,
-                description_hash: None,
+                description,
+                description_hash,
                 payment_hash: hex::encode(&hold_invoice.payment_hash),
                 amount,
                 created_at,
                 expires_at,
-                settle_deadline: lowest_htlc_expiry,
+                settle_deadline,
                 metadata: None,
                 state: Some(nip47::TransactionState::Accepted),
             },

@@ -5,6 +5,7 @@ use cln_rpc::primitives::Sha256;
 use nostr::{nips::nip47, types::Timestamp};
 
 use crate::{
+    OPT_NOTIFICATIONS,
     hold::{CancelRequest, InvoiceRequest, SettleRequest, invoice_request::Description},
     nwc_notifications::holdinvoice_accepted_handler,
     structs::PluginState,
@@ -121,11 +122,16 @@ async fn make_hold_invoice(
         payment_hash: params.payment_hash,
     };
 
-    tokio::spawn(holdinvoice_accepted_handler(
-        plugin,
-        payment_hash,
-        expires_at.as_secs(),
-    ));
+    if plugin.option(&OPT_NOTIFICATIONS).unwrap() {
+        let payment_hash_str = response.payment_hash.clone();
+        tokio::spawn(async move {
+            if let Err(e) =
+                holdinvoice_accepted_handler(plugin, payment_hash, expires_at.as_secs()).await
+            {
+                log::warn!("Error in holdinvoice_accepted_handler for {payment_hash_str}: {e}");
+            }
+        });
+    }
     Ok(response)
 }
 
