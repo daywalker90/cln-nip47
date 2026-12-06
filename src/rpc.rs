@@ -236,20 +236,19 @@ pub async fn nwc_list(
 fn parse_full_args(
     args: serde_json::Value,
 ) -> Result<(String, Option<u64>, Option<u64>), anyhow::Error> {
-    let label;
-    let budget_msat;
-    let interval_secs;
-
-    match args {
+    let (label, budget_msat, interval_secs) = match args {
         serde_json::Value::String(s) => return Ok((s, None, None)),
         serde_json::Value::Array(values) => {
-            label = values
+            if values.len() > 3 {
+                return Err(anyhow!("Too many arguments (expected at most 3)"));
+            }
+            let label = values
                 .first()
                 .ok_or_else(|| anyhow!("label missing"))?
                 .as_str()
                 .ok_or_else(|| anyhow!("label is not a string"))?
                 .to_owned();
-            budget_msat = if let Some(b) = values.get(1) {
+            let budget_msat = if let Some(b) = values.get(1) {
                 Some(
                     b.as_u64()
                         .ok_or_else(|| anyhow!("budget_msat is not an integer"))?,
@@ -257,7 +256,7 @@ fn parse_full_args(
             } else {
                 None
             };
-            interval_secs = if let Some(t) = values.get(2) {
+            let interval_secs = if let Some(t) = values.get(2) {
                 Some(parse_time_period(
                     t.as_str()
                         .ok_or_else(|| anyhow!("interval is not a string"))?,
@@ -265,15 +264,21 @@ fn parse_full_args(
             } else {
                 None
             };
+            (label, budget_msat, interval_secs)
         }
         serde_json::Value::Object(map) => {
-            label = map
+            for key in map.keys() {
+                if !matches!(key.as_str(), "label" | "budget_msat" | "interval") {
+                    return Err(anyhow!("Unknown parameter: {key}"));
+                }
+            }
+            let label = map
                 .get("label")
                 .ok_or_else(|| anyhow!("label missing"))?
                 .as_str()
                 .ok_or_else(|| anyhow!("label is not a string"))?
                 .to_owned();
-            budget_msat = if let Some(b) = map.get("budget_msat") {
+            let budget_msat = if let Some(b) = map.get("budget_msat") {
                 Some(
                     b.as_u64()
                         .ok_or_else(|| anyhow!("budget_msat is not an integer"))?,
@@ -281,7 +286,7 @@ fn parse_full_args(
             } else {
                 None
             };
-            interval_secs = if let Some(t) = map.get("interval") {
+            let interval_secs = if let Some(t) = map.get("interval") {
                 Some(parse_time_period(
                     t.as_str()
                         .ok_or_else(|| anyhow!("interval is not a string"))?,
@@ -289,9 +294,10 @@ fn parse_full_args(
             } else {
                 None
             };
+            (label, budget_msat, interval_secs)
         }
         _ => return Err(anyhow!("Invalid argument type")),
-    }
+    };
 
     if interval_secs.is_some() && budget_msat.is_none() {
         return Err(anyhow!("Must set `budget_msat` if you use `interval`"));
@@ -308,6 +314,9 @@ fn parse_revoke_args(args: serde_json::Value) -> Result<String, anyhow::Error> {
     match args {
         serde_json::Value::String(s) => Ok(s),
         serde_json::Value::Array(values) => {
+            if values.len() > 1 {
+                return Err(anyhow!("Too many arguments (expected 1)"));
+            }
             let label = values
                 .first()
                 .ok_or_else(|| anyhow!("label missing"))?
@@ -317,6 +326,11 @@ fn parse_revoke_args(args: serde_json::Value) -> Result<String, anyhow::Error> {
             Ok(label)
         }
         serde_json::Value::Object(map) => {
+            for key in map.keys() {
+                if key != "label" {
+                    return Err(anyhow!("Unknown parameter: {key}"));
+                }
+            }
             let label = map
                 .get("label")
                 .ok_or_else(|| anyhow!("label missing"))?
@@ -333,6 +347,9 @@ fn parse_list_args(args: serde_json::Value) -> Result<Option<String>, anyhow::Er
     match args {
         serde_json::Value::String(s) => Ok(Some(s)),
         serde_json::Value::Array(values) => {
+            if values.len() > 1 {
+                return Err(anyhow!("Too many arguments (expected at most 1)"));
+            }
             let label = if let Some(v) = values.first() {
                 Some(
                     v.as_str()
@@ -346,6 +363,11 @@ fn parse_list_args(args: serde_json::Value) -> Result<Option<String>, anyhow::Er
             Ok(label)
         }
         serde_json::Value::Object(map) => {
+            for key in map.keys() {
+                if key != "label" {
+                    return Err(anyhow!("Unknown parameter: {key}"));
+                }
+            }
             let label = if let Some(v) = map.get("label") {
                 Some(
                     v.as_str()
@@ -360,4 +382,23 @@ fn parse_list_args(args: serde_json::Value) -> Result<Option<String>, anyhow::Er
         }
         _ => Err(anyhow!("Invalid argument type")),
     }
+}
+
+#[test]
+fn test_parse_rpc_args() {
+    assert_eq!(
+        parse_full_args(json!(["mynwc", 1000, "1d"])).unwrap(),
+        ("mynwc".to_owned(), Some(1000), Some(86_400))
+    );
+    assert_eq!(
+        parse_full_args(json!({"label": "mynwc", "budget_msat": 500})).unwrap(),
+        ("mynwc".to_owned(), Some(500), None)
+    );
+    assert!(parse_full_args(json!({"label": "mynwc", "budget": 500})).is_err());
+    assert!(parse_full_args(json!(["mynwc", 1000, "1d", "extra"])).is_err());
+    assert!(parse_revoke_args(json!({"label": "mynwc", "extra": true})).is_err());
+    assert!(parse_revoke_args(json!(["mynwc", "extra"])).is_err());
+    assert!(parse_list_args(json!({"unknown": "mynwc"})).is_err());
+    assert!(parse_list_args(json!(["mynwc", "extra"])).is_err());
+    assert_eq!(parse_list_args(json!({})).unwrap(), None);
 }
