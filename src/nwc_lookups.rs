@@ -38,7 +38,9 @@ use crate::{
 /// request will fetch, decode and return (DoS protection).
 const MAX_TRANSACTIONS: usize = 500;
 /// Bound on the size of a `list_transactions` response in bytes.
-const RESPONSE_LIMIT_BYTES: usize = 127 * 1024;
+/// Kept below NIP-44v2's standard 65,535-byte plaintext limit (leaving headroom
+/// for the outer JSON response wrapper).
+const RESPONSE_LIMIT_BYTES: usize = 63 * 1024;
 
 pub async fn lookup_invoice_response(
     plugin: Plugin<PluginState>,
@@ -228,12 +230,7 @@ async fn lookup_holdinvoice(
         _ => return not_invoice_err,
     };
 
-    let state = match hold_invoice.state() {
-        hold::InvoiceState::Unpaid => nip47::TransactionState::Pending,
-        hold::InvoiceState::Accepted => nip47::TransactionState::Accepted,
-        hold::InvoiceState::Paid => nip47::TransactionState::Settled,
-        hold::InvoiceState::Cancelled => nip47::TransactionState::Expired,
-    };
+    let state = hold_invoice_state(hold_invoice.state(), expires_at);
 
     let settled_at = if hold_invoice.settled_at() != 0 {
         Some(Timestamp::from_secs(hold_invoice.settled_at()))
@@ -476,6 +473,7 @@ async fn list_transactions(
                 per_source,
                 from,
                 until,
+                unpaid,
                 &mut transactions,
             )
             .await?;
@@ -563,6 +561,7 @@ async fn collect_invoices(
 ) -> Result<Vec<nip47::LookupInvoiceResponse>, nip47::NIP47Error> {
     const PAGE: u32 = 200;
     const MAX_RAW_ROWS: usize = MAX_TRANSACTIONS * 8;
+    const MAX_PAGES: usize = 128;
 
     let Some(max_idx) = max_invoice_created_index(rpc)
         .await
@@ -583,10 +582,17 @@ async fn collect_invoices(
 
     let mut out = Vec::new();
     let mut raw_seen = 0usize;
+    let mut pages = 0usize;
     let mut start_excl = max_idx.saturating_add(1);
+    let mut step = u64::from(PAGE);
 
     loop {
-        let page_start = start_excl.saturating_sub(u64::from(PAGE));
+        if pages >= MAX_PAGES {
+            break;
+        }
+        pages += 1;
+
+        let page_start = start_excl.saturating_sub(step);
         let rows = rpc
             .call_typed(&ListinvoicesRequest {
                 index: Some(ListinvoicesIndex::CREATED),
@@ -604,15 +610,37 @@ async fn collect_invoices(
             })?
             .invoices;
 
+        let has_in_window = rows.iter().any(|r| r.created_index < start_excl);
+        if !has_in_window {
+            // `[page_start, start_excl)` is empty (deleted invoices gap): jump back faster.
+            if page_start <= first_index {
+                break;
+            }
+            start_excl = page_start;
+            step = step.saturating_mul(2).min(1_000_000);
+            continue;
+        }
+
+        // If we jumped back by more than `PAGE` and hit a full page below `start_excl`,
+        // there may be newer invoices in `(highest, start_excl)`. Narrow the step first
+        // so we never skip invoices.
+        if step > u64::from(PAGE)
+            && rows.len() == PAGE as usize
+            && rows.last().is_some_and(|r| r.created_index < start_excl)
+        {
+            step = (step / 2).max(u64::from(PAGE));
+            continue;
+        }
+
         // Process newest first within the page.
         for row in rows.into_iter().rev() {
+            if row.created_index >= start_excl {
+                continue;
+            }
+
             raw_seen += 1;
             if raw_seen > MAX_RAW_ROWS {
                 return Ok(out);
-            }
-
-            if row.created_index >= start_excl {
-                continue;
             }
 
             if !unpaid && row.status == ListinvoicesInvoicesStatus::UNPAID {
@@ -643,10 +671,11 @@ async fn collect_invoices(
             }
         }
 
-        if page_start == 0 || page_start < first_index {
+        if page_start <= first_index {
             break;
         }
         start_excl = page_start;
+        step = u64::from(PAGE);
     }
 
     Ok(out)
@@ -714,6 +743,7 @@ async fn list_holdinvoices_to_transactions(
     per_source: usize,
     from: Option<u64>,
     until: Option<u64>,
+    unpaid: bool,
     transactions: &mut Vec<nip47::LookupInvoiceResponse>,
 ) -> Result<(), nip47::NIP47Error> {
     let lookup_request = ListRequest { constraint: None };
@@ -750,14 +780,39 @@ async fn list_holdinvoices_to_transactions(
 
         match make_lookup_response_from_holdinvoice(rpc, &hold_invoice).await {
             Ok(tx) => {
+                if !unpaid && tx.state == Some(nip47::TransactionState::Pending) {
+                    continue;
+                }
                 transactions.push(tx);
                 kept += 1;
             }
-            Err(_e) => (),
+            Err(e) => log::warn!(
+                "Skipping hold invoice {}: {}",
+                hex::encode(&hold_invoice.payment_hash),
+                e.message
+            ),
         }
     }
 
     Ok(())
+}
+
+fn hold_invoice_state(
+    state: hold::InvoiceState,
+    expires_at: Option<Timestamp>,
+) -> nip47::TransactionState {
+    match state {
+        hold::InvoiceState::Unpaid => {
+            if expires_at.is_some_and(|e| e < Timestamp::now()) {
+                nip47::TransactionState::Expired
+            } else {
+                nip47::TransactionState::Pending
+            }
+        }
+        hold::InvoiceState::Accepted => nip47::TransactionState::Accepted,
+        hold::InvoiceState::Paid => nip47::TransactionState::Settled,
+        hold::InvoiceState::Cancelled => nip47::TransactionState::Expired,
+    }
 }
 
 async fn make_lookup_response_from_holdinvoice(
@@ -778,6 +833,10 @@ async fn make_lookup_response_from_holdinvoice(
             code: nip47::ErrorCode::Internal,
             message: e.to_string(),
         })?;
+
+    if !invoice_decoded.valid {
+        return not_invoice_err;
+    }
 
     let description = match invoice_decoded.item_type {
         DecodeType::BOLT12_INVOICE => invoice_decoded.offer_description,
@@ -821,12 +880,7 @@ async fn make_lookup_response_from_holdinvoice(
         _ => return not_invoice_err,
     };
 
-    let state = match hold_invoice.state() {
-        hold::InvoiceState::Unpaid => nip47::TransactionState::Pending,
-        hold::InvoiceState::Accepted => nip47::TransactionState::Accepted,
-        hold::InvoiceState::Paid => nip47::TransactionState::Settled,
-        hold::InvoiceState::Cancelled => nip47::TransactionState::Expired,
-    };
+    let state = hold_invoice_state(hold_invoice.state(), expires_at);
 
     let settled_at = if hold_invoice.settled_at() != 0 {
         Some(Timestamp::from_secs(hold_invoice.settled_at()))
@@ -1100,7 +1154,8 @@ fn trim_to_size(
     for tx in &transactions {
         match serde_json::to_vec(tx) {
             Ok(serialized) => {
-                total_size += serialized.len();
+                let entry_size = serialized.len() + usize::from(keep > 0);
+                total_size += entry_size;
                 if total_size > max_size {
                     break;
                 }
