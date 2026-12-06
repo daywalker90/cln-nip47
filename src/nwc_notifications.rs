@@ -93,10 +93,18 @@ pub async fn payment_received_handler(
 
     let notification =
         make_payment_received_from_listinvoices(invoice, invstring, invoice_decoded)?;
+    drop(rpc);
 
-    let clients = plugin.state().handles.lock().await;
+    let clients: Vec<WalletService> = plugin
+        .state()
+        .handles
+        .lock()
+        .await
+        .values()
+        .cloned()
+        .collect();
 
-    for wallet_service in clients.values() {
+    for wallet_service in &clients {
         if let Err(e) = send_notification(&notification, wallet_service).await {
             log::warn!(
                 "Failed sending payment_received notification for {payment_hash_str} \
@@ -242,10 +250,18 @@ pub async fn payment_sent_handler(
         .ok_or_else(|| anyhow!("complete payment not found"))?;
 
     let notification = make_payment_sent_from_listpays(pay, &mut rpc).await?;
+    drop(rpc);
 
-    let clients = plugin.state().handles.lock().await;
+    let clients: Vec<WalletService> = plugin
+        .state()
+        .handles
+        .lock()
+        .await
+        .values()
+        .cloned()
+        .collect();
 
-    for wallet_service in clients.values() {
+    for wallet_service in &clients {
         if let Err(e) = send_notification(&notification, wallet_service).await {
             log::warn!(
                 "Failed sending payment_sent notification for {payment_hash} to\
@@ -565,6 +581,7 @@ pub async fn holdinvoice_accepted_handler(
         })
         .await?
         .channels;
+    drop(rpc);
 
     let payment_hash_hash = Sha256::from_str(&payment_hash_str)?;
 
@@ -603,7 +620,14 @@ pub async fn holdinvoice_accepted_handler(
         ));
     };
 
-    let clients = plugin.state().handles.lock().await;
+    let clients: Vec<WalletService> = plugin
+        .state()
+        .handles
+        .lock()
+        .await
+        .values()
+        .cloned()
+        .collect();
 
     let content = nip47::Notification {
         notification_type: nip47::NotificationType::HoldInvoiceAccepted,
@@ -625,7 +649,7 @@ pub async fn holdinvoice_accepted_handler(
     };
     let notification = serde_json::to_string(&content).unwrap();
 
-    for wallet_service in clients.values() {
+    for wallet_service in &clients {
         if let Err(e) = send_notification(&notification, wallet_service).await {
             log::warn!(
                 "Failed sending hold_invoice_accepted {payment_hash_str} notification\

@@ -35,6 +35,7 @@ impl PluginState {
     }
 }
 
+#[derive(Clone)]
 pub struct WalletService {
     pub client: Client,
     pub client_pubkey: PublicKey,
