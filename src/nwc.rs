@@ -31,7 +31,13 @@ use crate::{
     nwc_lookups::{list_transactions_response, lookup_invoice_response},
     nwc_pay::pay_invoice_response,
     structs::{ID_MAX_AGE, NwcStore, PluginState, WalletService},
-    util::{build_capabilities, build_notifications_vec, is_read_only_nwc, save_event_id},
+    util::{
+        build_capabilities,
+        build_notifications_vec,
+        is_read_only_nwc,
+        load_nwc_store,
+        save_event_id,
+    },
 };
 
 #[allow(clippy::too_many_lines)]
@@ -40,8 +46,6 @@ pub async fn run_nwc(
     label: String,
     nwc_store: NwcStore,
 ) -> Result<(), Error> {
-    let (method_capabilities, _) = build_capabilities(is_read_only_nwc(&nwc_store), &plugin);
-
     let wallet_keys = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
     let client_keys = Keys::new(nwc_store.uri.secret.clone());
 
@@ -88,10 +92,30 @@ pub async fn run_nwc(
                 continue;
             }
 
+            let current_store = {
+                let mut rpc = plugin_clone.state().rpc_lock.lock().await;
+                load_nwc_store(&mut rpc, &label_clone).await
+            };
+            let current_store = match current_store {
+                Ok(store) => store,
+                Err(e) => {
+                    if nostr_client_clone.is_shutdown() {
+                        log::info!("NWC {label_clone} shut down. Exiting...");
+                        break;
+                    }
+                    log::warn!("Could not load NWC store for {label_clone}: {e}");
+                    nostr_client_clone.disconnect().await;
+                    time::sleep(Duration::from_secs(5)).await;
+                    continue;
+                }
+            };
+            let (method_capabilities, _) =
+                build_capabilities(is_read_only_nwc(&current_store), &plugin_clone);
+
             if let Err(e) = send_nwc_info_event(
                 plugin_clone.clone(),
                 nostr_client_clone.clone(),
-                method_capabilities.clone(),
+                method_capabilities,
                 wallet_keys_clone.clone(),
             )
             .await
