@@ -71,9 +71,9 @@ For a private relay you can for example use [nostr-rs-relay](https://github.com/
 
 ## Methods
 * **nip47-create** *label* [*budget_msat*] [*interval*]
-     * create a new NWC string (`uri`) with the currently configured relays. For example: ``nip47-create mynwc 10000 1d`` will let you spend 10 satoshis every day using that NWC
+     * create a new NWC string (`uri`) with the currently configured relays. For example, ``nip47-create mynwc 15000 1d`` sets a daily budget of 15 satoshis. This lets you pay up to 10 satoshis per day and leaves 5 satoshis for the minimum fee reserve.
      * ***label***: a label to identify this NWC
-     * ***budget_msat***: optional. Set an absolute budget in msat that this NWC is allowed to use. This will also be your balance in your wallet. If you ***don't*** set this, the NWC will be allowed to use your ***whole*** node balance and show that aswell in your wallet! Set it to ``0`` to disable paying anything with this NWC
+     * ***budget_msat***: optional. Set an absolute budget in msat that this NWC is allowed to use. This will also be your balance in your wallet. Each payment reserves `max(5000 msat, 1% of amount)` for fees. Your budget must cover both the payment amount and this fee reserve. When the payment settles, the plugin deducts only the actual amount and fees. If you ***don't*** set this, the NWC will be allowed to use your ***whole*** node balance and show that as well in your wallet! Set it to ``0`` to disable paying anything with this NWC
      * ***interval***: optional. Set an amount of time after which the budget will be refreshed ***to*** the amount specified in ``budget_msat``, e.g.:``5seconds`` or ``4weeks``. Supported time units are:
           * seconds: "second", "seconds", "sec", "secs", "s"
           * minutes: "minute", "minutes", "min", "mins", "m"
@@ -86,9 +86,9 @@ For a private relay you can for example use [nostr-rs-relay](https://github.com/
      * ***label***: the label the NWC was created with
 
 * **nip47-budget** *label* [*budget_msat*] [*interval*]
-     * update/add/remove a budget for an existing NWC. For example: ``nip47-budget mynwc 10000 1d`` will let you spend 10 satoshis every day using that NWC
+     * update/add/remove a budget for an existing NWC. For example, ``nip47-budget mynwc 15000 1d`` sets a daily budget of 15 satoshis. This lets you pay up to 10 satoshis per day and leaves 5 satoshis for the minimum fee reserve.
      * ***label***: a label to identify this NWC
-     * ***budget_msat***: optional. Set an absolute budget in msat that this NWC is allowed to use. This will also be your balance in your wallet. If you ***don't*** set this, the NWC will be allowed to use your ***whole*** node balance and show that aswell in your wallet! Set it to ``0`` to disable paying anything with this NWC
+     * ***budget_msat***: optional. Set an absolute budget in msat that this NWC is allowed to use. This will also be your balance in your wallet. See ``nip47-create`` for details about the fee reserve. If you ***don't*** set this, the NWC will be allowed to use your ***whole*** node balance and show that as well in your wallet! Set it to ``0`` to disable paying anything with this NWC
      * ***interval***: optional. Set an amount of time after which the budget will be refreshed ***to*** the amount specified in ``budget_msat``, e.g.:``5seconds`` or ``4weeks``. Supported time units are the same as in ``nip47-create``
 
 * **nip47-list** [*label*]
