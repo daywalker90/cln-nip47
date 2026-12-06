@@ -145,7 +145,12 @@ fn make_payment_received_from_listinvoices(
             if let Some(amt) = invoice.amount_received_msat {
                 amt.msat()
             } else {
-                invoice_decoded.invoice_amount_msat.unwrap().msat()
+                invoice_decoded
+                    .invoice_amount_msat
+                    .ok_or_else(|| {
+                        anyhow!("missing invoice_amount_msat in decoded bolt12 invoice")
+                    })?
+                    .msat()
             }
         }
         cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
@@ -162,12 +167,16 @@ fn make_payment_received_from_listinvoices(
         _ => return not_invoice_err,
     };
     let created_at = match invoice_decoded.item_type {
-        cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-            Timestamp::from_secs(invoice_decoded.invoice_created_at.unwrap())
-        }
-        cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
-            Timestamp::from_secs(invoice_decoded.created_at.unwrap())
-        }
+        cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => Timestamp::from_secs(
+            invoice_decoded
+                .invoice_created_at
+                .ok_or_else(|| anyhow!("missing invoice_created_at in decoded bolt12 invoice"))?,
+        ),
+        cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => Timestamp::from_secs(
+            invoice_decoded
+                .created_at
+                .ok_or_else(|| anyhow!("missing created_at in decoded bolt11 invoice"))?,
+        ),
         _ => return not_invoice_err,
     };
     let preimage = hex::encode(
@@ -295,7 +304,10 @@ async fn make_payment_sent_from_listpays(
             .ok_or_else(|| anyhow!("missing preimage from paid invoice"))?
             .to_vec(),
     );
-    let settled_at = Timestamp::from_secs(pay.completed_at.unwrap());
+    let settled_at = Timestamp::from_secs(
+        pay.completed_at
+            .ok_or_else(|| anyhow!("complete payment missing completed_at time"))?,
+    );
 
     if invstring.is_empty() {
         description = pay.description.clone();
@@ -335,9 +347,12 @@ async fn make_payment_sent_from_listpays(
             a.msat()
         } else {
             match invoice_decoded.item_type {
-                cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-                    invoice_decoded.invoice_amount_msat.unwrap().msat()
-                }
+                cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => invoice_decoded
+                    .invoice_amount_msat
+                    .ok_or_else(|| {
+                        anyhow!("missing invoice_amount_msat in decoded bolt12 invoice")
+                    })?
+                    .msat(),
                 cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => invoice_decoded
                     .amount_msat
                     .ok_or_else(|| anyhow!("missing amount_msat in completed bolt11 payment"))?
@@ -385,51 +400,74 @@ async fn send_notification(
     wallet_service: &WalletService,
 ) -> Result<(), anyhow::Error> {
     log::trace!("NOTIFICATION: {notification}");
-    let content_encrypted_nip04 = nip04::encrypt(
-        wallet_service.wallet_secret.secret_key(),
-        &wallet_service.client_pubkey,
-        notification,
-    )?;
-    let event_nip04 = EventBuilder::new(Kind::from_u16(23196), content_encrypted_nip04)
-        .tag(Tag::public_key(wallet_service.client_pubkey))
-        .finalize_async(&wallet_service.wallet_secret)
-        .await?;
-    let nip04_result = wallet_service.client.send_event(&event_nip04).await?;
-    if nip04_result.success.is_empty() {
-        log::warn!(
-            "None of the relays accepted our nip04 notification: {}",
-            nip04_result
-                .failed
-                .into_values()
-                .collect::<Vec<String>>()
-                .join(", ")
-        );
-    }
-    log::trace!("NIP04 NOTIFICATION SENT: {event_nip04:?}");
+    let mut first_err: Option<anyhow::Error> = None;
 
-    let content_encrypted_nip44 = nip44::encrypt(
-        wallet_service.wallet_secret.secret_key(),
-        &wallet_service.client_pubkey,
-        notification,
-        nip44::Version::V2,
-    )?;
-    let event_nip44 = EventBuilder::new(Kind::from_u16(23197), content_encrypted_nip44)
-        .tag(Tag::public_key(wallet_service.client_pubkey))
-        .finalize_async(&wallet_service.wallet_secret)
-        .await?;
-    let nip44_result = wallet_service.client.send_event(&event_nip44).await?;
-    if nip44_result.success.is_empty() {
-        log::warn!(
-            "None of the relays accepted our nip44 notification: {}",
-            nip44_result
-                .failed
-                .into_values()
-                .collect::<Vec<String>>()
-                .join(", ")
-        );
+    let nip04_res: Result<(), anyhow::Error> = async {
+        let content_encrypted_nip04 = nip04::encrypt(
+            wallet_service.wallet_secret.secret_key(),
+            &wallet_service.client_pubkey,
+            notification,
+        )?;
+        let event_nip04 = EventBuilder::new(Kind::from_u16(23196), content_encrypted_nip04)
+            .tag(Tag::public_key(wallet_service.client_pubkey))
+            .finalize_async(&wallet_service.wallet_secret)
+            .await?;
+        let nip04_result = wallet_service.client.send_event(&event_nip04).await?;
+        if nip04_result.success.is_empty() {
+            log::warn!(
+                "None of the relays accepted our nip04 notification: {}",
+                nip04_result
+                    .failed
+                    .into_values()
+                    .collect::<Vec<String>>()
+                    .join(", ")
+            );
+        }
+        log::trace!("NIP04 NOTIFICATION SENT: {event_nip04:?}");
+        Ok(())
     }
-    log::trace!("NIP44 NOTIFICATION SENT: {event_nip44:?}");
+    .await;
+    if let Err(e) = nip04_res {
+        log::warn!("Failed sending nip04 notification: {e}");
+        first_err = Some(e);
+    }
 
+    let nip44_res: Result<(), anyhow::Error> = async {
+        let content_encrypted_nip44 = nip44::encrypt(
+            wallet_service.wallet_secret.secret_key(),
+            &wallet_service.client_pubkey,
+            notification,
+            nip44::Version::V2,
+        )?;
+        let event_nip44 = EventBuilder::new(Kind::from_u16(23197), content_encrypted_nip44)
+            .tag(Tag::public_key(wallet_service.client_pubkey))
+            .finalize_async(&wallet_service.wallet_secret)
+            .await?;
+        let nip44_result = wallet_service.client.send_event(&event_nip44).await?;
+        if nip44_result.success.is_empty() {
+            log::warn!(
+                "None of the relays accepted our nip44 notification: {}",
+                nip44_result
+                    .failed
+                    .into_values()
+                    .collect::<Vec<String>>()
+                    .join(", ")
+            );
+        }
+        log::trace!("NIP44 NOTIFICATION SENT: {event_nip44:?}");
+        Ok(())
+    }
+    .await;
+    if let Err(e) = nip44_res {
+        log::warn!("Failed sending nip44 notification: {e}");
+        if first_err.is_none() {
+            first_err = Some(e);
+        }
+    }
+
+    if let Some(e) = first_err {
+        return Err(e);
+    }
     Ok(())
 }
 

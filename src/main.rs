@@ -153,6 +153,8 @@ async fn main() -> Result<(), anyhow::Error> {
         match load_nwcs(plugin.clone(), &mut rpc).await {
             Ok(()) => log::info!("All NWC's loaded"),
             Err(e) => {
+                // `log::*` messages right before exiting are dropped in cln-plugin 0.7;
+                // revisit once updated to cln-plugin 0.8+.
                 println!(
                     "{}",
                     serde_json::json!({"jsonrpc": "2.0",
@@ -202,15 +204,27 @@ async fn load_nwcs(plugin: Plugin<PluginState>, rpc: &mut ClnRpc) -> Result<(), 
         })
         .await?;
     for datastore in labels.datastore {
-        let label = datastore.key.last().unwrap();
-        let mut nwc_store = load_nwc_store(rpc, label).await?;
+        let Some(label) = datastore.key.last() else {
+            log::warn!("Skipping datastore entry with empty key");
+            continue;
+        };
+        let mut nwc_store = match load_nwc_store(rpc, label).await {
+            Ok(store) => store,
+            Err(e) => {
+                log::error!("Failed loading NWC {label}: {e}");
+                continue;
+            }
+        };
 
         // check NWC's created with cln-nip47 <= v0.1.3 for intervals with 0 reset budget
         if let Some(interval_conf) = &nwc_store.interval_config {
             if interval_conf.reset_budget_msat == 0 {
                 nwc_store.interval_config = None;
                 nwc_store.budget_msat = Some(0);
-                update_nwc_store(rpc, label, nwc_store.clone()).await?;
+                if let Err(e) = update_nwc_store(rpc, label, nwc_store.clone()).await {
+                    log::error!("Failed migrating NWC {label}: {e}");
+                    continue;
+                }
             }
         }
 
@@ -222,10 +236,15 @@ async fn load_nwcs(plugin: Plugin<PluginState>, rpc: &mut ClnRpc) -> Result<(), 
                 nwc_store.reserved_msat
             );
             nwc_store.reserved_msat = 0;
-            update_nwc_store(rpc, label, nwc_store.clone()).await?;
+            if let Err(e) = update_nwc_store(rpc, label, nwc_store.clone()).await {
+                log::error!("Failed releasing reservation for NWC {label}: {e}");
+                continue;
+            }
         }
 
-        run_nwc(plugin.clone(), label.clone(), nwc_store.clone()).await?;
+        if let Err(e) = run_nwc(plugin.clone(), label.clone(), nwc_store).await {
+            log::error!("Failed starting NWC {label}: {e}");
+        }
     }
     Ok(())
 }
@@ -384,7 +403,12 @@ async fn check_hold_support(plugin: Plugin<PluginState>) -> Result<(), anyhow::E
         .identity(identity)
         .domain_name("hold");
 
-    let endpoint = Endpoint::from_shared(format!("https://{hold_grpc_host}:{hold_grpc_port}"))?
+    let endpoint_uri = if hold_grpc_host.contains(':') && !hold_grpc_host.starts_with('[') {
+        format!("https://[{hold_grpc_host}]:{hold_grpc_port}")
+    } else {
+        format!("https://{hold_grpc_host}:{hold_grpc_port}")
+    };
+    let endpoint = Endpoint::from_shared(endpoint_uri)?
         .tls_config(tls_config)?
         .keep_alive_while_idle(true)
         .connect_timeout(Duration::from_secs(5));

@@ -70,6 +70,10 @@ async fn make_invoice(
         AmountOrAny::Amount(Amount::from_msat(params.amount))
     };
 
+    let description = params
+        .description
+        .unwrap_or_else(|| "NWC make_invoice".to_owned());
+
     match rpc
         .call_typed(&InvoiceRequest {
             cltv: None,
@@ -79,10 +83,7 @@ async fn make_invoice(
             exposeprivatechannels: None,
             fallbacks: None,
             amount_msat,
-            description: params
-                .description
-                .clone()
-                .unwrap_or("NWC make_invoice".to_owned()),
+            description: description.clone(),
             label: Uuid::new_v4().to_string(),
         })
         .await
@@ -90,7 +91,7 @@ async fn make_invoice(
         Ok(o) => Ok(nip47::MakeInvoiceResponse {
             invoice: o.bolt11,
             payment_hash: Some(o.payment_hash.to_string()),
-            description: params.description,
+            description: Some(description),
             description_hash: params.description_hash,
             preimage: None,
             amount: Some(params.amount),
