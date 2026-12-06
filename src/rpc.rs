@@ -154,19 +154,21 @@ pub async fn nwc_budget(
     let is_new_nwc_read_only = is_read_only_nwc(&nwc_store);
 
     update_nwc_store(&mut rpc, &label, nwc_store.clone()).await?;
+    drop(rpc);
 
     if is_old_nwc_read_only != is_new_nwc_read_only {
         let wallet_keys = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
         let (method_capabilities, _) = build_capabilities(is_new_nwc_read_only, &plugin);
-        let clients = plugin.state().handles.lock().await;
-        if let Some(wallet_service) = clients.get(&label) {
-            if let Err(e) = send_nwc_info_event(
-                plugin.clone(),
-                wallet_service.client.clone(),
-                method_capabilities,
-                wallet_keys,
-            )
+        let client = plugin
+            .state()
+            .handles
+            .lock()
             .await
+            .get(&label)
+            .map(|ws| ws.client.clone());
+        if let Some(client) = client {
+            if let Err(e) =
+                send_nwc_info_event(plugin.clone(), client, method_capabilities, wallet_keys).await
             {
                 log::warn!("Failed sending updated info_event for {label}: {e}");
             }

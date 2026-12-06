@@ -317,10 +317,16 @@ async fn load_pending_hold_invoices(plugin: Plugin<PluginState>) -> Result<(), a
 }
 
 async fn check_hold_support(plugin: Plugin<PluginState>) -> Result<(), anyhow::Error> {
-    let mut rpc = plugin.state().rpc_lock.lock().await;
-    let hold_grpc_host_response: serde_json::Value = rpc
-        .call_raw("listconfigs", &json!({"config": "hold-grpc-host"}))
-        .await?;
+    let (hold_grpc_host_response, hold_grpc_port_response) = {
+        let mut rpc = plugin.state().rpc_lock.lock().await;
+        let host: serde_json::Value = rpc
+            .call_raw("listconfigs", &json!({"config": "hold-grpc-host"}))
+            .await?;
+        let port: serde_json::Value = rpc
+            .call_raw("listconfigs", &json!({"config": "hold-grpc-port"}))
+            .await?;
+        (host, port)
+    };
 
     let Some(hold_grpc_host_configs) = hold_grpc_host_response.get("configs") else {
         return Err(anyhow!("Unsopprted listconfigs response!"));
@@ -335,9 +341,6 @@ async fn check_hold_support(plugin: Plugin<PluginState>) -> Result<(), anyhow::E
         return Err(anyhow!("hold-grpc-host config not convertable to string"));
     };
 
-    let hold_grpc_port_response: serde_json::Value = rpc
-        .call_raw("listconfigs", &json!({"config": "hold-grpc-port"}))
-        .await?;
     let Some(hold_grpc_port_configs) = hold_grpc_port_response.get("configs") else {
         return Err(anyhow!("Unsopprted listconfigs response!"));
     };
