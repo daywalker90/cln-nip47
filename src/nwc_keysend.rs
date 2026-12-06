@@ -112,13 +112,21 @@ async fn pay_keysend(
     };
 
     let has_xkeysend = plugin.state().config.lock().has_xkeysend;
-    let mut pay_rpc =
-        ClnRpc::new(rpc_socket_path(&plugin))
-            .await
-            .map_err(|e| nip47::NIP47Error {
+    let mut pay_rpc = match ClnRpc::new(rpc_socket_path(&plugin)).await {
+        Ok(rpc) => rpc,
+        Err(e) => {
+            let mut rpc = plugin.state().rpc_lock.lock().await;
+            if let Err(refund_err) = refund_budget(&mut rpc, label, reservation).await {
+                log::error!(
+                    "Error refunding budget reservation after rpc connect failure: {refund_err}"
+                );
+            }
+            return Err(nip47::NIP47Error {
                 code: nip47::ErrorCode::Internal,
                 message: format!("Could not connect to lightningd: {e}"),
-            })?;
+            });
+        }
+    };
 
     let pay_result = if has_xkeysend {
         xkeysend(&mut pay_rpc, &params, pubkey).await

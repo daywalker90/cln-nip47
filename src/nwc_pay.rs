@@ -126,15 +126,24 @@ async fn pay_invoice(
 
     let has_xpay = plugin.state().config.lock().has_xpay;
 
-    let mut pay_rpc = ClnRpc::new(rpc_socket_path(&plugin)).await.map_err(|e| {
-        (
-            nip47::NIP47Error {
-                code: nip47::ErrorCode::Internal,
-                message: format!("Could not connect to lightningd: {e}"),
-            },
-            Some(id.clone()),
-        )
-    })?;
+    let mut pay_rpc = match ClnRpc::new(rpc_socket_path(&plugin)).await {
+        Ok(rpc) => rpc,
+        Err(e) => {
+            let mut rpc = plugin.state().rpc_lock.lock().await;
+            if let Err(refund_err) = refund_budget(&mut rpc, label, reservation).await {
+                log::error!(
+                    "Error refunding budget reservation after rpc connect failure: {refund_err}"
+                );
+            }
+            return Err((
+                nip47::NIP47Error {
+                    code: nip47::ErrorCode::Internal,
+                    message: format!("Could not connect to lightningd: {e}"),
+                },
+                Some(id),
+            ));
+        }
+    };
 
     let pay_result = if has_xpay {
         pay_with_xpay(&mut pay_rpc, &params).await
