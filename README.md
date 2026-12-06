@@ -15,7 +15,7 @@
 
 
 # cln-nip47
-A core lightning plugin to connect wallets via Nostr Wallet Connect (NWC) as specified in [NIP-47](https://github.com/nostr-protocol/nips/blob/master/47.md). It is intended to be used by a single user, since all notifications got to all NWC's.
+A core lightning plugin to connect wallets via Nostr Wallet Connect (NWC) as specified in [NIP-47](https://github.com/nostr-protocol/nips/blob/master/47.md). Use this plugin only for a single user. Every NWC receives all notifications. The ``list_transactions`` and ``lookup_invoice`` methods show all transactions on the node.
 
 * [Installation](#installation)
 * [Building](#building)
@@ -101,9 +101,9 @@ For methods or notifications related to holdinvoices you need v0.3.2+ of [hold](
 ## Supported NWC methods
 * ``pay_invoice``
 * ``pay_keysend`` (no ``preimage`` in request allowed since CLN only supports generating it itself)
-* ``make_invoice``
+* ``make_invoice`` (needs ``description`` when you set ``description_hash``, because the CLN ``invoice`` RPC requires it)
 * ``lookup_invoice``
-* ``list_transactions``
+* ``list_transactions`` (returns at most 500 transactions per source and ~63 KiB per response)
 * ``get_balance``
 * ``get_info`` (no ``block_hash``)
 * ``make_hold_invoice`` (requires [Holdinvoice support](#holdinvoice-support))
