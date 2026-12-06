@@ -30,7 +30,7 @@ use tonic::transport::Channel;
 use crate::{
     hold::{self, ListRequest, hold_client::HoldClient, list_request::Constraint},
     structs::{NOT_INV_ERR, PluginState},
-    util::rpc_socket_path,
+    util::{compute_listpay_fees_paid, rpc_socket_path},
 };
 
 #[allow(clippy::doc_markdown)]
@@ -53,14 +53,19 @@ pub async fn lookup_invoice_response(
             },
             None,
         ),
-        Err(e) => (
-            nip47::Response {
-                result_type: nip47::Method::LookupInvoice,
-                error: Some(e),
-                result: None,
-            },
-            None,
-        ),
+        Err(e) => {
+            if e.code == nip47::ErrorCode::Internal {
+                log::warn!("lookup_invoice internal error: {}", e.message);
+            }
+            (
+                nip47::Response {
+                    result_type: nip47::Method::LookupInvoice,
+                    error: Some(e),
+                    result: None,
+                },
+                None,
+            )
+        }
     }]
 }
 
@@ -678,9 +683,10 @@ async fn collect_pays(
             }
         }
 
+        let payment_hash = pay.payment_hash;
         match make_lookup_response_from_listpays(rpc, pay).await {
             Ok(tx) => out.push(tx),
-            Err(_e) => (),
+            Err(e) => log::warn!("Skipping payment {payment_hash}: {}", e.message),
         }
     }
 
@@ -988,15 +994,28 @@ async fn make_lookup_response_from_listpays(
             cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
                 if let Some(amt) = inv_dec.amount_msat {
                     amt.msat()
+                } else if list_pay.status == ListpaysPaysStatus::COMPLETE {
+                    return Err(nip47::NIP47Error {
+                        code: nip47::ErrorCode::Internal,
+                        message: "missing amount_msat in completed bolt11 payment".to_owned(),
+                    });
                 } else {
-                    // amount: `any` but have to put a value...
+                    // amount: `any` and not complete, but NIP-47 requires a value
                     0
                 }
             }
             _ => return not_invoice_err,
         }
     } else {
-        return not_invoice_err;
+        let msg = if list_pay.status == ListpaysPaysStatus::COMPLETE {
+            "missing amount_msat in completed payment"
+        } else {
+            "missing amount_msat in payment"
+        };
+        return Err(nip47::NIP47Error {
+            code: nip47::ErrorCode::Internal,
+            message: msg.to_owned(),
+        });
     };
 
     let description = if let Some(inv_dec) = invoice_decoded {
@@ -1009,11 +1028,15 @@ async fn make_lookup_response_from_listpays(
         list_pay.description
     };
 
-    let fees_paid = if let Some(amt_sent) = list_pay.amount_sent_msat {
-        amt_sent.msat() - amount
-    } else {
-        0
-    };
+    let fees_paid = compute_listpay_fees_paid(
+        list_pay.status,
+        list_pay.amount_sent_msat.map(|a| a.msat()),
+        amount,
+    )
+    .map_err(|e| nip47::NIP47Error {
+        code: nip47::ErrorCode::Internal,
+        message: e.to_string(),
+    })?;
     let preimage = list_pay.preimage.map(|p| hex::encode(p.to_vec()));
 
     let state = match list_pay.status {
