@@ -158,7 +158,7 @@ pub async fn nwc_budget(
 
     if is_old_nwc_read_only != is_new_nwc_read_only {
         let wallet_keys = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
-        let (method_capabilities, _) = build_capabilities(is_new_nwc_read_only, &plugin);
+        let method_capabilities = build_capabilities(is_new_nwc_read_only, &plugin);
         let client = plugin
             .state()
             .handles

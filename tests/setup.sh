@@ -73,15 +73,6 @@ if ! tar -xzvf "$script_dir/nostr-rs-relay.tar.gz" -C "$script_dir"; then
     exit 1
 fi
 
-proto_path="$script_dir/../proto"
-if [ -d "$proto_path" ]; then
-    # Generate grpc files
-    if ! uv run python -m grpc_tools.protoc --proto_path="$proto_path" --python_out=$script_dir --grpc_python_out=$script_dir $proto_path/*.proto; then
-        echo "Error generating grpc files" >&2
-        exit 1
-    fi
-fi
-
 hold_url="https://github.com/BoltzExchange/hold/releases/download/v0.3.3/hold-linux-amd64.tar.gz"
 
 if ! curl -fL --retry 3 --retry-delay 3 "$hold_url" -o "$script_dir/hold-linux-amd64.tar.gz"; then

@@ -348,7 +348,7 @@ async fn check_hold_support(plugin: Plugin<PluginState>) -> Result<(), anyhow::E
     };
 
     let Some(hold_grpc_host_configs) = hold_grpc_host_response.get("configs") else {
-        return Err(anyhow!("Unsopprted listconfigs response!"));
+        return Err(anyhow!("Unsupported listconfigs response!"));
     };
     let Some(hold_grpc_host_config) = hold_grpc_host_configs.get("hold-grpc-host") else {
         return Err(anyhow!("hold-grpc-host config not found"));
@@ -357,11 +357,11 @@ async fn check_hold_support(plugin: Plugin<PluginState>) -> Result<(), anyhow::E
         return Err(anyhow!("hold-grpc-host config not a string"));
     };
     let Some(hold_grpc_host) = hold_grpc_host_value.as_str() else {
-        return Err(anyhow!("hold-grpc-host config not convertable to string"));
+        return Err(anyhow!("hold-grpc-host config not convertible to string"));
     };
 
     let Some(hold_grpc_port_configs) = hold_grpc_port_response.get("configs") else {
-        return Err(anyhow!("Unsopprted listconfigs response!"));
+        return Err(anyhow!("Unsupported listconfigs response!"));
     };
     let Some(hold_grpc_port_config) = hold_grpc_port_configs.get("hold-grpc-port") else {
         return Err(anyhow!("hold-grpc-port config not found"));
@@ -372,7 +372,7 @@ async fn check_hold_support(plugin: Plugin<PluginState>) -> Result<(), anyhow::E
     let hold_grpc_port = if let Some(hgh) = hold_grpc_port_value.as_u64() {
         u16::try_from(hgh)?
     } else {
-        return Err(anyhow!("hold-grpc-port config not convertable to integer"));
+        return Err(anyhow!("hold-grpc-port config not convertible to integer"));
     };
 
     let cert_dir = PathBuf::from_str(&plugin.configuration().lightning_dir)?.join("hold");

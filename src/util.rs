@@ -268,7 +268,7 @@ pub async fn save_event_id(
     }
 }
 
-pub fn build_capabilities(is_receive_only: bool, plugin: &Plugin<PluginState>) -> (String, String) {
+pub fn build_capabilities(is_receive_only: bool, plugin: &Plugin<PluginState>) -> String {
     let holdinvoice_support = plugin.state().hold_client.lock().is_some();
 
     let mut methods = WALLET_READ_OR_RECEIVE_METHODS
@@ -288,26 +288,7 @@ pub fn build_capabilities(is_receive_only: bool, plugin: &Plugin<PluginState>) -
         );
     }
 
-    let mut notifications = String::new();
-    if plugin.option(&OPT_NOTIFICATIONS).unwrap() {
-        notifications.push_str(
-            WALLET_NOTIFICATIONS
-                .map(|m| m.to_string())
-                .join(" ")
-                .as_str(),
-        );
-        if holdinvoice_support {
-            notifications.push(' ');
-            notifications.push_str(
-                WALLET_HOLD_NOTIFICATIONS
-                    .map(|m| m.to_string())
-                    .join(" ")
-                    .as_str(),
-            );
-        }
-    }
-
-    (methods, notifications)
+    methods
 }
 
 pub fn build_methods_vec(
