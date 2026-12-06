@@ -65,34 +65,8 @@ async fn pay_invoice(
 
         let invoice_amt_msat = get_invoice_amount_msat(&decoded_invoice);
 
-        let nwc_store =
+        let (nwc_store, amt_msat) =
             load_nwc_and_check_budget(&mut rpc, label, &params, invoice_amt_msat, &id).await?;
-
-        let amt_msat = match (params.amount, invoice_amt_msat) {
-            (None, None) => {
-                return Err((
-                    nip47::NIP47Error {
-                        code: nip47::ErrorCode::Internal,
-                        message: "No amount found in request or invoice".to_owned(),
-                    },
-                    Some(id.clone()),
-                ));
-            }
-            (None, Some(b)) => b,
-            (Some(a), None) => a,
-            (Some(a), Some(b)) => {
-                if a != b {
-                    return Err((
-                        nip47::NIP47Error {
-                            code: nip47::ErrorCode::Internal,
-                            message: "request amount does not match invoice amount".to_owned(),
-                        },
-                        Some(id.clone()),
-                    ));
-                }
-                a
-            }
-        };
 
         // Reserve the invoice amount plus the worst case fee so that no
         // combination of concurrent payments can exceed the budget and so that
@@ -260,7 +234,7 @@ async fn load_nwc_and_check_budget(
     params: &nip47::PayInvoiceRequest,
     invoice_amt_msat: Option<u64>,
     id: &str,
-) -> Result<NwcStore, (nip47::NIP47Error, Option<String>)> {
+) -> Result<(NwcStore, u64), (nip47::NIP47Error, Option<String>)> {
     let nwc_store = load_nwc_store(rpc, label).await.map_err(|e| {
         (
             nip47::NIP47Error {
@@ -271,19 +245,11 @@ async fn load_nwc_and_check_budget(
         )
     })?;
 
-    budget_amount_check(params.amount, invoice_amt_msat, get_budget_msat(&nwc_store)).map_err(
-        |e| {
-            (
-                nip47::NIP47Error {
-                    code: nip47::ErrorCode::QuotaExceeded,
-                    message: e.to_string(),
-                },
-                Some(id.to_owned()),
-            )
-        },
-    )?;
+    let amt_msat =
+        budget_amount_check(params.amount, invoice_amt_msat, get_budget_msat(&nwc_store))
+            .map_err(|e| (e, Some(id.to_owned())))?;
 
-    Ok(nwc_store)
+    Ok((nwc_store, amt_msat))
 }
 
 fn map_cln_error_to_nip47(

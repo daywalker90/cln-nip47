@@ -283,54 +283,82 @@ async fn nwc_request_handler(
 
     let mut use_nip44 = check_nip44_support(&event);
 
-    let request = decrypt_request(&event.content, wallet_keys, &client_pubkey, &mut use_nip44)?;
-
-    let responses = if event
-        .tags
-        .expiration()
-        .is_some_and(|exp| exp < Timestamp::now())
-    {
-        vec![(
-            nip47::Response {
-                result_type: request.method,
-                error: Some(nip47::NIP47Error {
-                    code: nip47::ErrorCode::Other,
-                    message: "Event expired".to_owned(),
-                }),
-                result: None,
-            },
-            None,
-        )]
-    } else {
-        match request.params {
-            nip47::RequestParams::PayInvoice(pay_invoice_request) => {
-                pay_invoice_response(plugin.clone(), pay_invoice_request, label).await
+    let responses =
+        match decrypt_request(&event.content, wallet_keys, &client_pubkey, &mut use_nip44)? {
+            DecryptedRequest::UnknownMethod(method) => vec![(
+                nip47::Response {
+                    result_type: nip47::Method::Unknown(method.clone()),
+                    error: Some(nip47::NIP47Error {
+                        code: nip47::ErrorCode::NotImplemented,
+                        message: format!("Method `{method}` is not implemented"),
+                    }),
+                    result: None,
+                },
+                None,
+            )],
+            DecryptedRequest::Valid(request) => {
+                if event
+                    .tags
+                    .expiration()
+                    .is_some_and(|exp| exp < Timestamp::now())
+                {
+                    vec![(
+                        nip47::Response {
+                            result_type: request.method,
+                            error: Some(nip47::NIP47Error {
+                                code: nip47::ErrorCode::Other,
+                                message: "Event expired".to_owned(),
+                            }),
+                            result: None,
+                        },
+                        None,
+                    )]
+                } else {
+                    match request.params {
+                        nip47::RequestParams::PayInvoice(pay_invoice_request) => {
+                            pay_invoice_response(plugin.clone(), pay_invoice_request, label).await
+                        }
+                        nip47::RequestParams::PayKeysend(pay_keysend_request) => {
+                            pay_keysend_response(plugin.clone(), pay_keysend_request, label).await
+                        }
+                        nip47::RequestParams::MakeInvoice(make_invoice_request) => {
+                            make_invoice_response(plugin.clone(), make_invoice_request).await
+                        }
+                        nip47::RequestParams::LookupInvoice(lookup_invoice_request) => {
+                            lookup_invoice_response(plugin.clone(), lookup_invoice_request).await
+                        }
+                        nip47::RequestParams::ListTransactions(list_transactions_request) => {
+                            list_transactions_response(plugin.clone(), list_transactions_request)
+                                .await
+                        }
+                        nip47::RequestParams::GetBalance => {
+                            get_balance_response(plugin.clone(), label).await
+                        }
+                        nip47::RequestParams::GetInfo => {
+                            get_info_response(plugin.clone(), label).await
+                        }
+                        nip47::RequestParams::MakeHoldInvoice(make_hold_invoice_request) => {
+                            make_hold_invoice_response(plugin.clone(), make_hold_invoice_request)
+                                .await
+                        }
+                        nip47::RequestParams::CancelHoldInvoice(cancel_hold_invoice_request) => {
+                            cancel_hold_invoice_response(
+                                plugin.clone(),
+                                cancel_hold_invoice_request,
+                            )
+                            .await
+                        }
+                        nip47::RequestParams::SettleHoldInvoice(settle_hold_invoice_request) => {
+                            settle_hold_invoice_response(
+                                plugin.clone(),
+                                settle_hold_invoice_request,
+                            )
+                            .await
+                        }
+                    }
+                }
             }
-            nip47::RequestParams::PayKeysend(pay_keysend_request) => {
-                pay_keysend_response(plugin.clone(), pay_keysend_request, label).await
-            }
-            nip47::RequestParams::MakeInvoice(make_invoice_request) => {
-                make_invoice_response(plugin.clone(), make_invoice_request).await
-            }
-            nip47::RequestParams::LookupInvoice(lookup_invoice_request) => {
-                lookup_invoice_response(plugin.clone(), lookup_invoice_request).await
-            }
-            nip47::RequestParams::ListTransactions(list_transactions_request) => {
-                list_transactions_response(plugin.clone(), list_transactions_request).await
-            }
-            nip47::RequestParams::GetBalance => get_balance_response(plugin.clone(), label).await,
-            nip47::RequestParams::GetInfo => get_info_response(plugin.clone(), label).await,
-            nip47::RequestParams::MakeHoldInvoice(make_hold_invoice_request) => {
-                make_hold_invoice_response(plugin.clone(), make_hold_invoice_request).await
-            }
-            nip47::RequestParams::CancelHoldInvoice(cancel_hold_invoice_request) => {
-                cancel_hold_invoice_response(plugin.clone(), cancel_hold_invoice_request).await
-            }
-            nip47::RequestParams::SettleHoldInvoice(settle_hold_invoice_request) => {
-                settle_hold_invoice_response(plugin.clone(), settle_hold_invoice_request).await
-            }
-        }
-    };
+        };
 
     for (response, id) in responses {
         let content =
@@ -394,12 +422,17 @@ fn check_nip44_support(event: &Event) -> bool {
     false
 }
 
+enum DecryptedRequest {
+    Valid(nip47::Request),
+    UnknownMethod(String),
+}
+
 fn decrypt_request(
     event_content: &str,
     wallet_keys: &Keys,
     client_pubkey: &PublicKey,
     use_nip44: &mut bool,
-) -> Result<nip47::Request, anyhow::Error> {
+) -> Result<DecryptedRequest, anyhow::Error> {
     let content = if *use_nip44 {
         match nip44::decrypt(wallet_keys.secret_key(), client_pubkey, event_content) {
             Ok(o) => o,
@@ -436,14 +469,21 @@ fn decrypt_request(
         }
     };
     log::trace!("Decrypted (nip44_v2:{use_nip44}):{content}");
-    let request: nip47::Request = match serde_json::from_str(&content) {
-        Ok(o) => o,
+    match serde_json::from_str::<nip47::Request>(&content) {
+        Ok(o) => Ok(DecryptedRequest::Valid(o)),
         Err(e) => {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
+                if let Some(method_str) = val.get("method").and_then(|m| m.as_str()) {
+                    if let Ok(nip47::Method::Unknown(unknown)) = method_str.parse::<nip47::Method>()
+                    {
+                        return Ok(DecryptedRequest::UnknownMethod(unknown));
+                    }
+                }
+            }
             log::warn!("Error parsing nip47::Request! {e}");
-            return Err(e.into());
+            Err(e.into())
         }
-    };
-    Ok(request)
+    }
 }
 
 fn encrypt_response_content(

@@ -291,7 +291,7 @@ async fn get_and_decode_holdinvoice(
 
         if hold_lookup.invoices.len() != 1 {
             return Err(nip47::NIP47Error {
-                code: nip47::ErrorCode::Other,
+                code: nip47::ErrorCode::NotFound,
                 message: "Transaction not found".to_owned(),
             });
         }
@@ -366,7 +366,7 @@ async fn get_and_decode_holdinvoice(
 
         if hold_lookup.invoices.len() != 1 {
             return Err(nip47::NIP47Error {
-                code: nip47::ErrorCode::Other,
+                code: nip47::ErrorCode::NotFound,
                 message: "Transaction not found".to_owned(),
             });
         }

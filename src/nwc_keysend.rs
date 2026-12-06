@@ -83,12 +83,7 @@ async fn pay_keysend(
                 message: e.to_string(),
             })?;
 
-        budget_amount_check(Some(params.amount), None, get_budget_msat(&nwc_store)).map_err(
-            |e| nip47::NIP47Error {
-                code: nip47::ErrorCode::QuotaExceeded,
-                message: e.to_string(),
-            },
-        )?;
+        budget_amount_check(Some(params.amount), None, get_budget_msat(&nwc_store))?;
 
         // Reserve amount plus worst case fee so concurrent payments can never
         // exceed the budget.
@@ -250,26 +245,27 @@ fn map_keysend_error(e: &RpcError, is_xkeysend: bool) -> nip47::NIP47Error {
         };
     };
 
+    let other_codes = if is_xkeysend { vec![207, 219] } else { vec![] };
     let failed_codes = if is_xkeysend {
-        vec![203, 205, 207, 219]
+        vec![203, 205, 209]
     } else {
         vec![203, 205, 210]
     };
 
-    if failed_codes.contains(&c) {
-        nip47::NIP47Error {
-            code: nip47::ErrorCode::PaymentFailed,
-            message: e.to_string(),
-        }
-    } else if is_xkeysend && c == 209 {
+    if other_codes.contains(&c) {
         nip47::NIP47Error {
             code: nip47::ErrorCode::Other,
             message: e.to_string(),
         }
+    } else if failed_codes.contains(&c) {
+        nip47::NIP47Error {
+            code: nip47::ErrorCode::PaymentFailed,
+            message: e.to_string(),
+        }
     } else if !is_xkeysend && c == 206 {
         nip47::NIP47Error {
-            code: nip47::ErrorCode::InsufficientBalance,
-            message: e.to_string(),
+            code: nip47::ErrorCode::PaymentFailed,
+            message: format!("Route too expensive: {e}"),
         }
     } else {
         nip47::NIP47Error {
