@@ -140,8 +140,22 @@ async fn lookup_invoice(
         })?
         .pays;
 
-    if pays.len() == 1 {
-        let list_pay = pays.into_iter().next().unwrap();
+    if !pays.is_empty() {
+        let status_priority = |status: ListpaysPaysStatus| match status {
+            ListpaysPaysStatus::COMPLETE => 2,
+            ListpaysPaysStatus::PENDING => 1,
+            ListpaysPaysStatus::FAILED => 0,
+        };
+        let list_pay = pays
+            .into_iter()
+            .max_by_key(|p| {
+                (
+                    status_priority(p.status),
+                    p.created_at,
+                    p.created_index.unwrap_or(0),
+                )
+            })
+            .unwrap();
 
         return make_lookup_response_from_listpays(&mut rpc, list_pay).await;
     }
