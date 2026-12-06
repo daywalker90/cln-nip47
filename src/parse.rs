@@ -72,9 +72,12 @@ pub async fn read_startup_options(
 }
 
 pub fn parse_time_period(input: &str) -> Result<u64, anyhow::Error> {
-    let re = regex::Regex::new(r"(\d+)\s*([a-zA-Z]+)")?;
+    let re = regex::Regex::new(r"^\s*(\d+)\s*([a-zA-Z]+)\s*$")?;
     if let Some(caps) = re.captures(input) {
         let value: u64 = caps[1].parse()?;
+        if value == 0 {
+            return Err(anyhow!("Interval must be greater than 0"));
+        }
         let unit = &caps[2].to_lowercase();
 
         if let Ok(time_unit) = unit.parse() {
@@ -86,9 +89,28 @@ pub fn parse_time_period(input: &str) -> Result<u64, anyhow::Error> {
                 TimeUnit::Week => Ok(value.saturating_mul(60 * 60 * 24 * 7)),
             }
         } else {
-            Err(anyhow!(format!("Unsupported time unit: {unit}")))
+            Err(anyhow!("Unsupported time unit: {unit}"))
         }
     } else {
         Err(anyhow!("Invalid time format: {input}"))
     }
+}
+
+#[test]
+fn test_parse_time_period() {
+    assert_eq!(parse_time_period("5s").unwrap(), 5);
+    assert_eq!(parse_time_period(" 10 sec ").unwrap(), 10);
+    assert_eq!(parse_time_period("2m").unwrap(), 120);
+    assert_eq!(parse_time_period("3hours").unwrap(), 10_800);
+    assert_eq!(parse_time_period("1d").unwrap(), 86_400);
+    assert_eq!(parse_time_period("2weeks").unwrap(), 1_209_600);
+
+    assert!(parse_time_period("0s").is_err());
+    assert!(parse_time_period("0d").is_err());
+    assert!(parse_time_period("-5d").is_err());
+    assert!(parse_time_period("1.5h").is_err());
+    assert!(parse_time_period("1h30m").is_err());
+    assert!(parse_time_period("foo5d").is_err());
+    assert!(parse_time_period("5d bar").is_err());
+    assert!(parse_time_period("5years").is_err());
 }
