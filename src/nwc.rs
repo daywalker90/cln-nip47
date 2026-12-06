@@ -109,7 +109,7 @@ pub async fn run_nwc(
                     continue;
                 }
             };
-            let (method_capabilities, _) =
+            let method_capabilities =
                 build_capabilities(is_read_only_nwc(&current_store), &plugin_clone);
 
             if let Err(e) = send_nwc_info_event(
@@ -374,7 +374,7 @@ async fn nwc_request_handler(
             match build_response_event(event.id, content, wallet_keys, client_pubkey, id).await {
                 Ok(o) => o,
                 Err(e) => {
-                    log::warn!("Error signing reponse event! {e}");
+                    log::warn!("Error signing response event! {e}");
                     continue;
                 }
             };
