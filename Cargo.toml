@@ -2,7 +2,7 @@
 name = "cln-nip47"
 version = "0.2.2"
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.95.0"
 
 [dependencies]
 anyhow = "1"
@@ -16,7 +16,7 @@ cln-rpc = "0.7"
 # cln-rpc = { path = "../lightning/cln-rpc/", version = "^0.6" }
 cln-plugin = "0.7"
 # cln-plugin = { path = "../lightning/plugins/", version = "^0.6" }
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 # # nostr-sdk = { git = "https://github.com/rust-nostr/nostr.git", rev = "ff5be7d1416ea201887a02f648795010a3cbdf49" }
 # nostr = { git = "https://github.com/rust-nostr/nostr.git", rev = "ff5be7d1416ea201887a02f648795010a3cbdf49", features = [
