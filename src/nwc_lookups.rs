@@ -201,14 +201,30 @@ async fn lookup_holdinvoice(
 
     let created_at = match invoice_decoded.item_type {
         DecodeType::BOLT12_INVOICE => {
-            Timestamp::from_secs(invoice_decoded.invoice_created_at.unwrap())
+            Timestamp::from_secs(invoice_decoded.invoice_created_at.ok_or_else(|| {
+                nip47::NIP47Error {
+                    code: nip47::ErrorCode::Internal,
+                    message: "missing invoice_created_at in decoded invoice".to_owned(),
+                }
+            })?)
         }
-        DecodeType::BOLT11_INVOICE => Timestamp::from_secs(invoice_decoded.created_at.unwrap()),
+        DecodeType::BOLT11_INVOICE => Timestamp::from_secs(invoice_decoded.created_at.ok_or_else(
+            || nip47::NIP47Error {
+                code: nip47::ErrorCode::Internal,
+                message: "missing created_at in decoded invoice".to_owned(),
+            },
+        )?),
         _ => return not_invoice_err,
     };
 
     let amount = match invoice_decoded.item_type {
-        DecodeType::BOLT12_INVOICE => invoice_decoded.invoice_amount_msat.unwrap().msat(),
+        DecodeType::BOLT12_INVOICE => invoice_decoded
+            .invoice_amount_msat
+            .ok_or_else(|| nip47::NIP47Error {
+                code: nip47::ErrorCode::Internal,
+                message: "missing invoice_amount_msat in decoded invoice".to_owned(),
+            })?
+            .msat(),
         DecodeType::BOLT11_INVOICE => {
             if let Some(amt) = invoice_decoded.amount_msat {
                 amt.msat()
@@ -332,8 +348,21 @@ async fn get_and_decode_holdinvoice(
         }
 
         let ph = match invoice_decoded.item_type {
-            DecodeType::BOLT12_INVOICE => invoice_decoded.invoice_payment_hash.unwrap(),
-            DecodeType::BOLT11_INVOICE => invoice_decoded.payment_hash.unwrap().to_string(),
+            DecodeType::BOLT12_INVOICE => {
+                invoice_decoded
+                    .invoice_payment_hash
+                    .ok_or_else(|| nip47::NIP47Error {
+                        code: nip47::ErrorCode::Other,
+                        message: "Missing payment hash in bolt12 invoice".to_owned(),
+                    })?
+            }
+            DecodeType::BOLT11_INVOICE => invoice_decoded
+                .payment_hash
+                .ok_or_else(|| nip47::NIP47Error {
+                    code: nip47::ErrorCode::Other,
+                    message: "Missing payment hash in bolt11 invoice".to_owned(),
+                })?
+                .to_string(),
             _ => {
                 return Err(nip47::NIP47Error {
                     code: nip47::ErrorCode::Other,
@@ -851,14 +880,30 @@ async fn make_lookup_response_from_holdinvoice(
 
     let created_at = match invoice_decoded.item_type {
         DecodeType::BOLT12_INVOICE => {
-            Timestamp::from_secs(invoice_decoded.invoice_created_at.unwrap())
+            Timestamp::from_secs(invoice_decoded.invoice_created_at.ok_or_else(|| {
+                nip47::NIP47Error {
+                    code: nip47::ErrorCode::Internal,
+                    message: "missing invoice_created_at in decoded invoice".to_owned(),
+                }
+            })?)
         }
-        DecodeType::BOLT11_INVOICE => Timestamp::from_secs(invoice_decoded.created_at.unwrap()),
+        DecodeType::BOLT11_INVOICE => Timestamp::from_secs(invoice_decoded.created_at.ok_or_else(
+            || nip47::NIP47Error {
+                code: nip47::ErrorCode::Internal,
+                message: "missing created_at in decoded invoice".to_owned(),
+            },
+        )?),
         _ => return not_invoice_err,
     };
 
     let amount = match invoice_decoded.item_type {
-        DecodeType::BOLT12_INVOICE => invoice_decoded.invoice_amount_msat.unwrap().msat(),
+        DecodeType::BOLT12_INVOICE => invoice_decoded
+            .invoice_amount_msat
+            .ok_or_else(|| nip47::NIP47Error {
+                code: nip47::ErrorCode::Internal,
+                message: "missing invoice_amount_msat in decoded invoice".to_owned(),
+            })?
+            .msat(),
         DecodeType::BOLT11_INVOICE => {
             if let Some(amt) = invoice_decoded.amount_msat {
                 amt.msat()
@@ -959,7 +1004,13 @@ async fn make_lookup_response_from_listinvoices(
             if let Some(amt) = list_invoice.amount_received_msat {
                 amt.msat()
             } else {
-                invoice_decoded.invoice_amount_msat.unwrap().msat()
+                invoice_decoded
+                    .invoice_amount_msat
+                    .ok_or_else(|| nip47::NIP47Error {
+                        code: nip47::ErrorCode::Internal,
+                        message: "missing invoice_amount_msat in decoded invoice".to_owned(),
+                    })?
+                    .msat()
             }
         }
         cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
@@ -984,11 +1035,21 @@ async fn make_lookup_response_from_listinvoices(
 
     let created_at = match invoice_decoded.item_type {
         cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-            Timestamp::from_secs(invoice_decoded.invoice_created_at.unwrap())
+            Timestamp::from_secs(invoice_decoded.invoice_created_at.ok_or_else(|| {
+                nip47::NIP47Error {
+                    code: nip47::ErrorCode::Internal,
+                    message: "missing invoice_created_at in decoded invoice".to_owned(),
+                }
+            })?)
         }
-        cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
-            Timestamp::from_secs(invoice_decoded.created_at.unwrap())
-        }
+        cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => Timestamp::from_secs(
+            invoice_decoded
+                .created_at
+                .ok_or_else(|| nip47::NIP47Error {
+                    code: nip47::ErrorCode::Internal,
+                    message: "missing created_at in decoded invoice".to_owned(),
+                })?,
+        ),
         _ => return not_invoice_err,
     };
 
@@ -1068,9 +1129,13 @@ async fn make_lookup_response_from_listpays(
         amt.msat()
     } else if let Some(inv_dec) = &invoice_decoded {
         match inv_dec.item_type {
-            cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-                inv_dec.invoice_amount_msat.unwrap().msat()
-            }
+            cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => inv_dec
+                .invoice_amount_msat
+                .ok_or_else(|| nip47::NIP47Error {
+                    code: nip47::ErrorCode::Internal,
+                    message: "missing invoice_amount_msat in decoded invoice".to_owned(),
+                })?
+                .msat(),
             cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
                 if let Some(amt) = inv_dec.amount_msat {
                     amt.msat()

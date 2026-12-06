@@ -191,22 +191,8 @@ pub async fn nwc_list(
     let mut nwcs = Vec::new();
 
     if let Some(lbl) = label {
-        let mut nwc_store = load_nwc_store(&mut rpc, &lbl).await?;
-        nwc_store.budget_msat = get_budget_msat(&nwc_store);
-        let wallet_key = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
-        let client_key = Keys::new(nwc_store.uri.secret.clone());
-        let mut nwc_json = json!(nwc_store);
-        nwc_json.as_object_mut().and_then(|n| {
-            n.insert(
-                "walletkey_public".to_owned(),
-                json!(wallet_key.public_key()),
-            );
-            n.insert(
-                "clientkey_public".to_owned(),
-                json!(client_key.public_key()),
-            )
-        });
-        nwcs.push(json!({lbl:nwc_json}));
+        let nwc_store = load_nwc_store(&mut rpc, &lbl).await?;
+        nwcs.push(json!({lbl: format_nwc_list_entry(nwc_store)?}));
     } else {
         let all_stored_nwcs = rpc
             .call_typed(&ListdatastoreRequest {
@@ -216,26 +202,50 @@ pub async fn nwc_list(
             .datastore;
 
         for datastore in all_stored_nwcs {
-            let label = datastore.key.last().unwrap().to_owned();
-            let mut nwc_store = load_nwc_store(&mut rpc, &label).await?;
-            nwc_store.budget_msat = get_budget_msat(&nwc_store);
-            let wallet_key = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
-            let client_key = Keys::new(nwc_store.uri.secret.clone());
-            let mut nwc_json = json!(nwc_store);
-            nwc_json.as_object_mut().and_then(|n| {
-                n.insert(
-                    "walletkey_public".to_owned(),
-                    json!(wallet_key.public_key()),
-                );
-                n.insert(
-                    "clientkey_public".to_owned(),
-                    json!(client_key.public_key()),
-                )
-            });
-            nwcs.push(json!({label:nwc_json}));
+            let Some(label) = datastore.key.last() else {
+                log::warn!("Skipping datastore entry with empty key in nip47-list");
+                continue;
+            };
+            let nwc_store = match load_nwc_store(&mut rpc, label).await {
+                Ok(store) => store,
+                Err(e) => {
+                    log::warn!("Skipping corrupt NWC entry {label} in nip47-list: {e}");
+                    continue;
+                }
+            };
+            match format_nwc_list_entry(nwc_store) {
+                Ok(entry) => nwcs.push(json!({label: entry})),
+                Err(e) => {
+                    log::warn!("Skipping malformed NWC entry {label} in nip47-list: {e}");
+                }
+            }
         }
     }
     Ok(serde_json::Value::Array(nwcs))
+}
+
+fn format_nwc_list_entry(mut nwc_store: NwcStore) -> Result<serde_json::Value, anyhow::Error> {
+    nwc_store.budget_msat = get_budget_msat(&nwc_store);
+    if let Some(conf) = nwc_store.interval_config.as_mut() {
+        let now = Timestamp::now().as_secs();
+        if now.saturating_sub(conf.last_reset) >= conf.interval_secs {
+            conf.spend_since_last_reset = 0;
+        }
+    }
+    let wallet_key = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
+    let client_key = Keys::new(nwc_store.uri.secret.clone());
+    let mut nwc_json = json!(nwc_store);
+    nwc_json.as_object_mut().and_then(|n| {
+        n.insert(
+            "walletkey_public".to_owned(),
+            json!(wallet_key.public_key()),
+        );
+        n.insert(
+            "clientkey_public".to_owned(),
+            json!(client_key.public_key()),
+        )
+    });
+    Ok(nwc_json)
 }
 
 fn parse_full_args(
