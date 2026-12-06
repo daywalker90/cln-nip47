@@ -605,6 +605,7 @@ async fn collect_invoices(
                 continue;
             }
 
+            let payment_hash = row.payment_hash;
             match make_lookup_response_from_listinvoices(rpc, row).await {
                 Ok(tx) => {
                     let created = tx.created_at.as_secs();
@@ -624,7 +625,7 @@ async fn collect_invoices(
                         return Ok(out);
                     }
                 }
-                Err(_e) => (),
+                Err(e) => log::warn!("Skipping invoice {payment_hash}: {}", e.message),
             }
         }
 
@@ -887,15 +888,26 @@ async fn make_lookup_response_from_listinvoices(
 
     let amount = match invoice_decoded.item_type {
         cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-            invoice_decoded.invoice_amount_msat.unwrap().msat()
+            if let Some(amt) = list_invoice.amount_received_msat {
+                amt.msat()
+            } else {
+                invoice_decoded.invoice_amount_msat.unwrap().msat()
+            }
         }
         cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
-            if let Some(amt) = invoice_decoded.amount_msat {
+            if let Some(amt) = list_invoice.amount_received_msat {
+                amt.msat()
+            } else if let Some(amt) = invoice_decoded.amount_msat {
                 amt.msat()
             } else if let Some(a) = list_invoice.amount_msat {
                 a.msat()
+            } else if list_invoice.status == ListinvoicesInvoicesStatus::PAID {
+                return Err(nip47::NIP47Error {
+                    code: nip47::ErrorCode::Internal,
+                    message: "missing amount in paid bolt11 invoice".to_owned(),
+                });
             } else {
-                // amount: `any` but have to put a value...
+                // amount: `any` and unpaid, but NIP-47 requires a value
                 0
             }
         }

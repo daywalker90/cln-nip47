@@ -133,16 +133,21 @@ fn make_payment_received_from_listinvoices(
     };
     let amount = match invoice_decoded.item_type {
         cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-            invoice_decoded.invoice_amount_msat.unwrap().msat()
+            if let Some(amt) = invoice.amount_received_msat {
+                amt.msat()
+            } else {
+                invoice_decoded.invoice_amount_msat.unwrap().msat()
+            }
         }
         cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
-            if let Some(amt) = invoice_decoded.amount_msat {
+            if let Some(amt) = invoice.amount_received_msat {
+                amt.msat()
+            } else if let Some(amt) = invoice_decoded.amount_msat {
                 amt.msat()
             } else if let Some(a) = invoice.amount_msat {
                 a.msat()
             } else {
-                // amount: `any` but have to put a value...
-                0
+                return Err(anyhow!("missing amount in paid bolt11 invoice"));
             }
         }
         _ => return not_invoice_err,
