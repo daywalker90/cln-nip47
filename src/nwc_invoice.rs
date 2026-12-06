@@ -52,7 +52,7 @@ async fn make_invoice(
         let description = params.description.as_ref().unwrap();
         let my_description_hash = Sha256::const_hash(description.as_bytes());
         let description_hash = Sha256::from_str(d_hash).map_err(|e| nip47::NIP47Error {
-            code: nip47::ErrorCode::Internal,
+            code: nip47::ErrorCode::Other,
             message: e.to_string(),
         })?;
         if my_description_hash != description_hash {

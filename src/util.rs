@@ -95,36 +95,37 @@ pub fn budget_amount_check(
     request_amt_msat: Option<u64>,
     invoice_amt_msat: Option<u64>,
     budget_msat: Option<u64>,
-) -> Result<(), anyhow::Error> {
+) -> Result<u64, nip47::NIP47Error> {
     log::debug!(
         "checking budget and amounts for request:{request_amt_msat:?} \
         invoice:{invoice_amt_msat:?} budget:{budget_msat:?}"
     );
-    if request_amt_msat.is_none() && invoice_amt_msat.is_none() {
-        return Err(anyhow!("No amount given to check budget against!"));
-    }
-    if let Some(req_amt) = request_amt_msat {
-        if let Some(inv_amt) = invoice_amt_msat {
-            if req_amt != inv_amt {
-                return Err(anyhow!("Amount from request and invoice differ!"));
-            }
+    let amt_msat = match (request_amt_msat, invoice_amt_msat) {
+        (None, None) => {
+            return Err(nip47::NIP47Error {
+                code: nip47::ErrorCode::Other,
+                message: "No amount given to check budget against!".to_owned(),
+            });
         }
-    }
+        (Some(req_amt), Some(inv_amt)) if req_amt != inv_amt => {
+            return Err(nip47::NIP47Error {
+                code: nip47::ErrorCode::Other,
+                message: "Amount from request and invoice differ!".to_owned(),
+            });
+        }
+        (Some(amt), _) | (_, Some(amt)) => amt,
+    };
 
     if let Some(bdgt_msat) = budget_msat {
-        if let Some(req_amt) = request_amt_msat {
-            if bdgt_msat < req_amt {
-                return Err(anyhow!("Payment exceeds budget!"));
-            }
-        }
-        if let Some(inv_amt) = invoice_amt_msat {
-            if bdgt_msat < inv_amt {
-                return Err(anyhow!("Payment exceeds budget!"));
-            }
+        if bdgt_msat < amt_msat {
+            return Err(nip47::NIP47Error {
+                code: nip47::ErrorCode::QuotaExceeded,
+                message: "Payment exceeds budget!".to_owned(),
+            });
         }
     }
 
-    Ok(())
+    Ok(amt_msat)
 }
 
 pub async fn load_nwc_store(rpc: &mut ClnRpc, label: &str) -> Result<NwcStore, anyhow::Error> {
@@ -339,20 +340,36 @@ pub fn build_notifications_vec(plugin: &Plugin<PluginState>) -> Vec<String> {
 
 #[test]
 fn test_budget_check() {
-    assert!(budget_amount_check(Some(1), Some(1), Some(2)).is_ok());
-    assert!(budget_amount_check(Some(1), Some(2), Some(2)).is_err());
-    assert!(budget_amount_check(Some(2), Some(2), Some(1)).is_err());
-    assert!(budget_amount_check(Some(2), None, None).is_ok());
-    assert!(budget_amount_check(Some(2), None, Some(2)).is_ok());
+    assert_eq!(budget_amount_check(Some(1), Some(1), Some(2)).unwrap(), 1);
+    assert_eq!(
+        budget_amount_check(Some(1), Some(2), Some(2))
+            .unwrap_err()
+            .code,
+        nip47::ErrorCode::Other
+    );
+    assert_eq!(
+        budget_amount_check(Some(2), Some(2), Some(1))
+            .unwrap_err()
+            .code,
+        nip47::ErrorCode::QuotaExceeded
+    );
+    assert_eq!(budget_amount_check(Some(2), None, None).unwrap(), 2);
+    assert_eq!(budget_amount_check(Some(2), None, Some(2)).unwrap(), 2);
 
-    assert!(budget_amount_check(None, None, None).is_err());
-    assert!(budget_amount_check(None, None, Some(2)).is_err());
-    assert!(budget_amount_check(Some(0), None, Some(1)).is_ok());
-    assert!(budget_amount_check(Some(0), None, Some(0)).is_ok());
-    assert!(budget_amount_check(None, Some(0), Some(1)).is_ok());
-    assert!(budget_amount_check(None, Some(0), Some(0)).is_ok());
-    assert!(budget_amount_check(Some(0), Some(0), Some(1)).is_ok());
-    assert!(budget_amount_check(Some(0), Some(0), Some(0)).is_ok());
+    assert_eq!(
+        budget_amount_check(None, None, None).unwrap_err().code,
+        nip47::ErrorCode::Other
+    );
+    assert_eq!(
+        budget_amount_check(None, None, Some(2)).unwrap_err().code,
+        nip47::ErrorCode::Other
+    );
+    assert_eq!(budget_amount_check(Some(0), None, Some(1)).unwrap(), 0);
+    assert_eq!(budget_amount_check(Some(0), None, Some(0)).unwrap(), 0);
+    assert_eq!(budget_amount_check(None, Some(0), Some(1)).unwrap(), 0);
+    assert_eq!(budget_amount_check(None, Some(0), Some(0)).unwrap(), 0);
+    assert_eq!(budget_amount_check(Some(0), Some(0), Some(1)).unwrap(), 0);
+    assert_eq!(budget_amount_check(Some(0), Some(0), Some(0)).unwrap(), 0);
 }
 
 #[test]

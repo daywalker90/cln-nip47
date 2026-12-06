@@ -50,7 +50,7 @@ async fn make_hold_invoice(
         if let Some(description) = &params.description {
             let my_description_hash = Sha256::const_hash(description.as_bytes());
             let description_hash = Sha256::from_str(d_hash).map_err(|e| nip47::NIP47Error {
-                code: nip47::ErrorCode::Internal,
+                code: nip47::ErrorCode::Other,
                 message: e.to_string(),
             })?;
             if my_description_hash != description_hash {
@@ -186,10 +186,19 @@ async fn cancel_hold_invoice(
 
     match hold_cancel_response {
         Ok(_o) => Ok(nip47::CancelHoldInvoiceResponse {}),
-        Err(e) => Err(nip47::NIP47Error {
-            code: nip47::ErrorCode::Internal,
-            message: e.to_string(),
-        }),
+        Err(e) => Err(map_hold_grpc_error(&e)),
+    }
+}
+
+fn map_hold_grpc_error(e: &tonic::Status) -> nip47::NIP47Error {
+    let code = match e.code() {
+        tonic::Code::NotFound => nip47::ErrorCode::NotFound,
+        tonic::Code::InvalidArgument | tonic::Code::FailedPrecondition => nip47::ErrorCode::Other,
+        _ => nip47::ErrorCode::Internal,
+    };
+    nip47::NIP47Error {
+        code,
+        message: e.to_string(),
     }
 }
 
@@ -246,9 +255,6 @@ async fn settle_hold_invoice(
 
     match hold_settle_response {
         Ok(_o) => Ok(nip47::SettleHoldInvoiceResponse {}),
-        Err(e) => Err(nip47::NIP47Error {
-            code: nip47::ErrorCode::Internal,
-            message: e.to_string(),
-        }),
+        Err(e) => Err(map_hold_grpc_error(&e)),
     }
 }
