@@ -159,17 +159,20 @@ pub async fn nwc_budget(
         let wallet_keys = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
         let (method_capabilities, _) = build_capabilities(is_new_nwc_read_only, &plugin);
         let clients = plugin.state().handles.lock().await;
-        send_nwc_info_event(
-            plugin.clone(),
-            clients
-                .get(&label)
-                .ok_or_else(|| anyhow!("No client found for label: {label}"))?
-                .client
-                .clone(),
-            method_capabilities,
-            wallet_keys,
-        )
-        .await?;
+        if let Some(wallet_service) = clients.get(&label) {
+            if let Err(e) = send_nwc_info_event(
+                plugin.clone(),
+                wallet_service.client.clone(),
+                method_capabilities,
+                wallet_keys,
+            )
+            .await
+            {
+                log::warn!("Failed sending updated info_event for {label}: {e}");
+            }
+        } else {
+            log::warn!("No active client found for label {label} to update info_event");
+        }
     }
 
     Ok(json!({"budget_updated":label}))
