@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::anyhow;
 use cln_plugin::Plugin;
@@ -15,7 +15,7 @@ use nostr_sdk::{
     error::Error,
     relay::RelayStatus,
 };
-use tokio::time;
+use tokio::{sync::Semaphore, time};
 
 use crate::{
     OPT_NOTIFICATIONS,
@@ -149,22 +149,37 @@ pub async fn run_nwc(
                 }
             }
 
-            while let Some(notification) = notifications.next().await {
-                if let Err(e) = nwc_request_handler(
-                    notification,
-                    &nostr_client_clone,
-                    &plugin_clone,
-                    &label_clone,
-                    &wallet_keys_clone,
-                    client_keys_clone.public_key(),
-                )
-                .await
-                {
-                    log::warn!("NWC handler for `{label_clone}` had an error: {e}");
-                }
-            }
+            const MAX_CONCURRENT_REQUESTS: usize = 16;
+            let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS));
 
-            {};
+            while let Some(notification) = notifications.next().await {
+                if !matches!(notification, ClientNotification::Event { .. }) {
+                    continue;
+                }
+                let Ok(permit) = semaphore.clone().acquire_owned().await else {
+                    break;
+                };
+                let client = nostr_client_clone.clone();
+                let plugin = plugin_clone.clone();
+                let label = label_clone.clone();
+                let wallet_keys = wallet_keys_clone.clone();
+                let client_pubkey = client_keys_clone.public_key();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    if let Err(e) = nwc_request_handler(
+                        notification,
+                        &client,
+                        &plugin,
+                        &label,
+                        &wallet_keys,
+                        client_pubkey,
+                    )
+                    .await
+                    {
+                        log::warn!("NWC handler for `{label}` had an error: {e}");
+                    }
+                });
+            }
         }
     });
 
@@ -238,7 +253,7 @@ async fn nwc_request_handler(
     label: &str,
     wallet_keys: &Keys,
     client_pubkey: PublicKey,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), anyhow::Error> {
     let (relay_url, subscription_id, event) = match notification {
         ClientNotification::Event {
             relay_url,
