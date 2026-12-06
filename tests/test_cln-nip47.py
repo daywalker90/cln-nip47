@@ -741,6 +741,8 @@ async def test_list_transactions(nostr_relay, node_factory, get_plugin):  # noqa
         )
     )
     assert len(result) == 22
+    zero_amt_tx = next(tx for tx in result if tx.description == "test_0_amt")
+    assert zero_amt_tx.amount == 1111
     for tx in result:
         assert tx.description is not None
         assert tx.invoice is not None
