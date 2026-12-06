@@ -28,6 +28,7 @@ use crate::{
     OPT_NOTIFICATIONS,
     hold::{InvoiceState, ListRequest, TrackRequest, list_request::Constraint},
     structs::{NOT_INV_ERR, PluginState, WalletService},
+    util::compute_listpay_fees_paid,
 };
 
 /// Upper bound on how long a `holdinvoice_accepted_handler` waits for an
@@ -277,12 +278,10 @@ async fn make_payment_sent_from_listpays(
     if invstring.is_empty() {
         description = pay.description.clone();
         description_hash = None;
-        amount = if let Some(amt) = pay.amount_msat {
-            amt.msat()
-        } else {
-            // Amount missing but required
-            0
-        }
+        amount = pay
+            .amount_msat
+            .ok_or_else(|| anyhow!("missing amount_msat in completed payment"))?
+            .msat();
     } else {
         let invoice_decoded = rpc
             .call_typed(&DecodeRequest {
@@ -310,29 +309,24 @@ async fn make_payment_sent_from_listpays(
             }
             _ => return not_invoice_err,
         };
-        amount = match invoice_decoded.item_type {
-            cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
-                invoice_decoded.invoice_amount_msat.unwrap().msat()
-            }
-            cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => {
-                if let Some(amt) = invoice_decoded.amount_msat {
-                    amt.msat()
-                } else if let Some(a) = pay.amount_msat {
-                    a.msat()
-                } else {
-                    // amount: `any` but have to put a value...
-                    0
+        amount = if let Some(a) = pay.amount_msat {
+            a.msat()
+        } else {
+            match invoice_decoded.item_type {
+                cln_rpc::model::responses::DecodeType::BOLT12_INVOICE => {
+                    invoice_decoded.invoice_amount_msat.unwrap().msat()
                 }
+                cln_rpc::model::responses::DecodeType::BOLT11_INVOICE => invoice_decoded
+                    .amount_msat
+                    .ok_or_else(|| anyhow!("missing amount_msat in completed bolt11 payment"))?
+                    .msat(),
+                _ => return not_invoice_err,
             }
-            _ => return not_invoice_err,
         };
     }
 
-    let fees_paid = if let Some(amt_sent) = pay.amount_sent_msat {
-        amt_sent.msat() - amount
-    } else {
-        0
-    };
+    let fees_paid =
+        compute_listpay_fees_paid(pay.status, pay.amount_sent_msat.map(|a| a.msat()), amount)?;
 
     let state = match pay.status {
         ListpaysPaysStatus::PENDING => nip47::TransactionState::Pending,
