@@ -1,5 +1,36 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Raise the minimum Rust version (MSRV) to 1.95.0. Update dependencies, including `parking_lot` 0.13.
+- Run up to 16 NWC requests at the same time per connection. Slow payments no longer block other requests such as `get_balance` or `lookup_invoice`.
+- Limit `list_transactions` responses to ~63 KiB (down from 128 KiB). This fits within the 65,535-byte NIP-44v2 plaintext limit.
+
+### Fixed
+- Prevent integer underflow when calculating `fees_paid` for pending or failed payments in `list_transactions` and `lookup_invoice`. Log skipped invalid payment entries instead of failing the response.
+- Return the actual received amount (`amount_received_msat`) instead of `0` for paid zero-amount invoices in `lookup_invoice`, `list_transactions`, and `payment_received`.
+- Support outgoing payments with multiple attempts in `lookup_invoice` instead of returning not found. Prefer `COMPLETE`, then `PENDING`, then the latest `FAILED` attempt.
+- Fix hold invoice filtering and state in `list_transactions`. Apply the `unpaid` filter to hold invoices. Mark expired unpaid hold invoices as `expired` instead of `pending`.
+- Fix `list_transactions` pagination when deleted invoices leave gaps in the list.
+- Load pending hold invoices after all NWCs start so the plugin sends `hold_invoice_accepted` notifications reliably. Skip expired unpaid hold invoices on startup. Check `nip47-notifications` before tracking hold invoices.
+- Set `description`, `description_hash`, and `settle_deadline` accurately in `hold_invoice_accepted` notifications.
+- Ignore old and duplicate NWC request events on restart or reconnect without sending error responses.
+- Refund the reserved budget in `pay_invoice` and `pay_keysend` if opening the CLN RPC connection fails.
+- Rebuild NWC capabilities on relay reconnect so info events match receive-only changes from `nip47-budget`. Log a warning instead of failing `nip47-budget` if publishing the updated info event fails.
+- Release internal locks before relay network calls and retries during `hold` startup. Slow relays or `hold` startup delays no longer stall RPC commands or NWC requests.
+- Fix NIP-47 error codes in payment, budget, invoice, and hold invoice methods.
+- Return `NOT_IMPLEMENTED` for unknown or unsupported NWC methods instead of letting clients time out.
+- Support bare IPv6 hosts (such as `::1`) for the gRPC endpoint of the `hold` plugin.
+- Log and skip corrupt datastore entries during startup, `nip47-list`, and event ID cleanup instead of aborting. Replace unchecked `.unwrap()` calls with proper error handling.
+- Send NIP-44 notifications even if NIP-04 delivery fails.
+- Return the default description in `make_invoice` when the request has no description.
+- Show the updated `spend_since_last_reset` value in `nip47-list` after a budget interval resets.
+
+### Security
+- Reject unknown named parameters and extra positional arguments in `nip47-create`, `nip47-budget`, `nip47-revoke`, and `nip47-list`. Parameter typos (such as `budget=` instead of `budget_msat=`) can no longer grant unlimited spend or remove a budget.
+- Check interval strings strictly in `nip47-create` and `nip47-budget`. Reject zero and invalid values such as `"0s"`, `"-5d"`, `"1.5h"`, and `"1h30m"`.
+
 ## [0.2.2] 2026-10-22
 
 ### Changed
