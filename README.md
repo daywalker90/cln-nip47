@@ -15,66 +15,68 @@
 
 
 # cln-nip47
-A core lightning plugin to connect wallets via Nostr Wallet Connect (NWC) as specified in [NIP-47](https://github.com/nostr-protocol/nips/blob/master/47.md). Use this plugin only for a single user. Every NWC receives all notifications. The ``list_transactions`` and ``lookup_invoice`` methods show all transactions on the node.
+This Core Lightning (CLN) plugin connects wallets with Nostr Wallet Connect (NWC) as defined in [NIP-47](https://github.com/nostr-protocol/nips/blob/master/47.md). Use this plugin only for a single user. Every NWC receives all notifications. The `list_transactions` and `lookup_invoice` methods show all transactions on the node.
 
 * [Installation](#installation)
 * [Building](#building)
 * [Documentation](#documentation)
 
 # Installation
-For general plugin installation instructions see the plugins repo [README.md](https://github.com/lightningd/plugins/blob/master/README.md#Installation)
+For general steps to install a CLN plugin, see the plugins [README.md](https://github.com/lightningd/plugins/blob/master/README.md#Installation).
 
-Release binaries for
+Download release binaries from the [release](https://github.com/daywalker90/cln-nip47/releases) page for these platforms:
 * x86_64-linux
-* armv7-linux (Raspberry Pi 32bit)
-* aarch64-linux (Raspberry Pi 64bit)
+* armv7-linux (Raspberry Pi 32-bit)
+* aarch64-linux (Raspberry Pi 64-bit)
 * universal-apple-darwin (macOS)
 
-can be found on the [release](https://github.com/daywalker90/cln-nip47/releases) page. If you are unsure about your architecture you can run ``uname -m``.
+To check your architecture, run `uname -m`.
 
 # Building
-You can build the plugin yourself instead of using the release binaries.
-First clone the repo:
+You can build the plugin from source instead of using release binaries.
+First, clone the repository:
 
 ```
 git clone https://github.com/daywalker90/cln-nip47.git
 ```
 
-Install a recent rust version ([rustup](https://rustup.rs/) is recommended) and in the ``cln-nip47`` folder run:
+Install a recent version of Rust. We recommend [rustup](https://rustup.rs/). Then run this command in the `cln-nip47` directory:
 
 ```
 cargo build --release
 ```
 
-After that the binary will be here: ``target/release/cln-nip47``
+This creates the binary at `target/release/cln-nip47`.
 
-Note: Release binaries are built with the ``optimized`` profile.
+Note: Release builds use the `optimized` profile.
 
 # Documentation
 
 ## Receive-only NWC
-If you want a receive-only NWC which also announces itself without any pay methods use `nip47-create` or `nip47-budget` and set `budget_msat` to `0`. Do NOT set an `interval` on these.
+To create a receive-only NWC, run `nip47-create` or `nip47-budget` and set `budget_msat` to `0`. A receive-only NWC announces itself without pay methods. Do not set an `interval` when `budget_msat` is `0`.
 
 ## Relays
-It is highly recommended to use your own private relay since public relays may limit content length, amount of public keys per IP or require unsupported things like proof of work or payments. Each NWC you create is a separate public key and the ``list_transactions`` method can have quite a large content length! If you still want to use public relays, consider if you need nip47 notifications: if not, disable them with ``nip47-notifications=false``. This will reduce the amount of events sent to the relay and maybe not get you rate limited as quickly.
+We strongly recommend that you use your own private relay. Public relays can limit event size or the number of public keys per IP address. Some public relays also require unsupported features such as proof of work or payment.
 
-For a private relay you can for example use [nostr-rs-relay](https://github.com/scsibug/nostr-rs-relay) with ``pubkey_whitelist`` set to both ``clientkey_public`` and ``walletkey_public`` (returned from ``nip47-create``/``nip47-list``).
+Each NWC uses a separate public key. The `list_transactions` method can return large responses. If you use public relays and do not need NIP-47 notifications, set `nip47-notifications=false`. This sends fewer events to the relay and lowers the risk of rate limits.
+
+For a private relay, you can use [nostr-rs-relay](https://github.com/scsibug/nostr-rs-relay). Set `pubkey_whitelist` to both `clientkey_public` and `walletkey_public`. Both `nip47-create` and `nip47-list` return these keys.
 
 ## Options
-* ``nip47-relays``: Specify the relays that you want to use with your NWC. Can be set multiple times to use multiple relays. NWC's you create will save these and even if you add or remove relays keep the relays from the moment you created that NWC. If you don't set this yourself these default relays will be used:
-  * ``wss://nos.lol``
-  * ``wss://relay.primal.net``
-  * ``wss://relay.getalby.com/v1``
-  * ``wss://relay.nostr.net``
-  * ``wss://relay.snort.social``
-* ``nip47-notifications``: Enable/disable nip47 notifications. Default is enabled (``true``)
+* `nip47-relays`: Set a relay for new NWCs. Repeat this option to add multiple relays. Each NWC saves the current `nip47-relays` when you create it. Later changes to `nip47-relays` do not affect existing NWCs. If you do not set this option, the plugin uses these default relays:
+  * `wss://nos.lol`
+  * `wss://relay.primal.net`
+  * `wss://relay.getalby.com/v1`
+  * `wss://relay.nostr.net`
+  * `wss://relay.snort.social`
+* `nip47-notifications`: Enable or disable NIP-47 notifications. Default is `true`.
 
 ## Methods
 * **nip47-create** *label* [*budget_msat*] [*interval*]
-     * create a new NWC string (`uri`) with the currently configured relays. For example, ``nip47-create mynwc 15000 1d`` sets a daily budget of 15 satoshis. This lets you pay up to 10 satoshis per day and leaves 5 satoshis for the minimum fee reserve.
-     * ***label***: a label to identify this NWC
-     * ***budget_msat***: optional. Set an absolute budget in msat that this NWC is allowed to use. This will also be your balance in your wallet. Each payment reserves `max(5000 msat, 1% of amount)` for fees. Your budget must cover both the payment amount and this fee reserve. When the payment settles, the plugin deducts only the actual amount and fees. If you ***don't*** set this, the NWC will be allowed to use your ***whole*** node balance and show that as well in your wallet! Set it to ``0`` to disable paying anything with this NWC
-     * ***interval***: optional. Set an amount of time after which the budget will be refreshed ***to*** the amount specified in ``budget_msat``, e.g.:``5seconds`` or ``4weeks``. Supported time units are:
+     * Create a new NWC string (`uri`) with the configured relays. For example, `nip47-create mynwc 15000 1d` sets a daily budget of 15 satoshis. This lets you pay up to 10 satoshis per day and leaves 5 satoshis for the minimum fee reserve.
+     * ***label***: A label that identifies this NWC.
+     * ***budget_msat***: Optional. Set the maximum amount in msat that this NWC can spend. Your wallet shows this budget as your balance. Each payment reserves `max(5000 msat, 1% of amount)` for fees. Your budget must cover both the payment amount and this fee reserve. When the payment settles, the plugin deducts only the actual amount and fees. If you do **not** set `budget_msat`, this NWC can spend your **entire** node balance. In that case, your wallet shows your full node balance. Set `budget_msat` to `0` to disable all payments for this NWC.
+     * ***interval***: Optional. Set how often the plugin resets the budget **to** `budget_msat`, for example `5seconds` or `4weeks`. Supported time units:
           * seconds: "second", "seconds", "sec", "secs", "s"
           * minutes: "minute", "minutes", "min", "mins", "m"
           * hours: "hour", "hours", "h"
@@ -82,39 +84,39 @@ For a private relay you can for example use [nostr-rs-relay](https://github.com/
           * weeks: "week", "weeks", "w"
 
 * **nip47-revoke** *label*
-     * revoke and remove all data related to a previously created NWC with ``label``
-     * ***label***: the label the NWC was created with
+     * Revoke the NWC with `label` and remove all data for it.
+     * ***label***: The label of the NWC to revoke.
 
 * **nip47-budget** *label* [*budget_msat*] [*interval*]
-     * update/add/remove a budget for an existing NWC. For example, ``nip47-budget mynwc 15000 1d`` sets a daily budget of 15 satoshis. This lets you pay up to 10 satoshis per day and leaves 5 satoshis for the minimum fee reserve.
-     * ***label***: a label to identify this NWC
-     * ***budget_msat***: optional. Set an absolute budget in msat that this NWC is allowed to use. This will also be your balance in your wallet. See ``nip47-create`` for details about the fee reserve. If you ***don't*** set this, the NWC will be allowed to use your ***whole*** node balance and show that as well in your wallet! Set it to ``0`` to disable paying anything with this NWC
-     * ***interval***: optional. Set an amount of time after which the budget will be refreshed ***to*** the amount specified in ``budget_msat``, e.g.:``5seconds`` or ``4weeks``. Supported time units are the same as in ``nip47-create``
+     * Add, update, or remove the budget for an existing NWC. For example, `nip47-budget mynwc 15000 1d` sets a daily budget of 15 satoshis. This lets you pay up to 10 satoshis per day and leaves 5 satoshis for the minimum fee reserve.
+     * ***label***: The label that identifies this NWC.
+     * ***budget_msat***: Optional. Set the maximum amount in msat that this NWC can spend. Your wallet shows this budget as your balance. See `nip47-create` for details about the fee reserve. If you do **not** set `budget_msat`, this NWC can spend your **entire** node balance. In that case, your wallet shows your full node balance. Set `budget_msat` to `0` to disable all payments for this NWC.
+     * ***interval***: Optional. Set how often the plugin resets the budget **to** `budget_msat`, for example `5seconds` or `4weeks`. See `nip47-create` for supported time units.
 
 * **nip47-list** [*label*]
-     * list all NWC configurations or just the one with ``label``
-     * ***label***: optional. The label the NWC was created with
+     * List all NWC configurations, or only the NWC with `label`.
+     * ***label***: Optional. The label of the NWC to list.
 
 ## Holdinvoice support
-For methods or notifications related to holdinvoices you need v0.3.2+ of [hold](https://github.com/BoltzExchange/hold) with enabled grpc (which is the default just make sure the port is free)
+Methods and notifications for hold invoices require [hold](https://github.com/BoltzExchange/hold) v0.3.2 or later with gRPC enabled. The `hold` plugin enables gRPC by default. Make sure the gRPC port is free.
 
 ## Supported NWC methods
-* ``pay_invoice``
-* ``pay_keysend`` (no ``preimage`` in request allowed since CLN only supports generating it itself)
-* ``make_invoice`` (needs ``description`` when you set ``description_hash``, because the CLN ``invoice`` RPC requires it)
-* ``lookup_invoice``
-* ``list_transactions`` (returns at most 500 transactions per source and ~63 KiB per response)
-* ``get_balance``
-* ``get_info`` (no ``block_hash``)
-* ``make_hold_invoice`` (requires [Holdinvoice support](#holdinvoice-support))
-* ``cancel_hold_invoice`` (requires [Holdinvoice support](#holdinvoice-support))
-* ``settle_hold_invoice`` (requires [Holdinvoice support](#holdinvoice-support))
+* `pay_invoice`
+* `pay_keysend` (does not accept `preimage`, because CLN always generates the preimage)
+* `make_invoice` (requires `description` when you set `description_hash`, because the CLN `invoice` RPC requires it)
+* `lookup_invoice`
+* `list_transactions` (returns at most 500 transactions per source and ~63 KiB per response)
+* `get_balance`
+* `get_info` (does not return `block_hash`)
+* `make_hold_invoice` (requires [Holdinvoice support](#holdinvoice-support))
+* `cancel_hold_invoice` (requires [Holdinvoice support](#holdinvoice-support))
+* `settle_hold_invoice` (requires [Holdinvoice support](#holdinvoice-support))
 
 ## Supported NWC notifications
-* ``payment_received``
-* ``payment_sent``
-* ``hold_invoice_accepted`` (requires [Holdinvoice support](#holdinvoice-support))
+* `payment_received`
+* `payment_sent`
+* `hold_invoice_accepted` (requires [Holdinvoice support](#holdinvoice-support))
 
-## Supported content encryption:
+## Supported content encryption
 * [NIP-04](https://github.com/nostr-protocol/nips/blob/master/04.md)
 * [NIP-44v2](https://github.com/nostr-protocol/nips/blob/master/44.md)

@@ -55,12 +55,12 @@ pub mod hold {
 
 const OPT_RELAYS: StringArrayConfigOption = ConfigOption::new_str_arr_no_default(
     "nip47-relays",
-    "Nostr relays used for nwc. Can be stated multiple times.",
+    "Set a Nostr relay for new NWCs. Repeat this option to add multiple relays.",
 );
 const OPT_NOTIFICATIONS: DefaultBooleanConfigOption = ConfigOption::new_bool_with_default(
     "nip47-notifications",
     true,
-    "Enable/disable nip47-notifications. Default is `true`",
+    "Enable or disable NIP-47 notifications. Default is `true`.",
 );
 pub const PLUGIN_NAME: &str = "cln-nip47";
 pub const WALLET_READ_OR_RECEIVE_METHODS: [nip47::Method; 5] = [
@@ -99,10 +99,14 @@ async fn main() -> Result<(), anyhow::Error> {
     let confplugin = match Builder::new(tokio::io::stdin(), tokio::io::stdout())
         .option(OPT_RELAYS)
         .option(OPT_NOTIFICATIONS)
-        .rpcmethod("nip47-create", "Create a new nwc", nwc_create)
-        .rpcmethod("nip47-revoke", "Revoke a nwc", nwc_revoke)
-        .rpcmethod("nip47-budget", "Set budget of a nwc", nwc_budget)
-        .rpcmethod("nip47-list", "List all nwc connections", nwc_list)
+        .rpcmethod("nip47-create", "Create a new NWC connection", nwc_create)
+        .rpcmethod("nip47-revoke", "Revoke an NWC connection", nwc_revoke)
+        .rpcmethod(
+            "nip47-budget",
+            "Set or remove the budget for an NWC connection",
+            nwc_budget,
+        )
+        .rpcmethod("nip47-list", "List NWC connections", nwc_list)
         .subscribe("shutdown", shutdown_handler)
         .subscribe("invoice_payment", payment_received_handler)
         .subscribe("sendpay_success", payment_sent_handler)
