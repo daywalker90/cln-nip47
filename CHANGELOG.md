@@ -1,9 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.3] 2026-12-10
 
 ### Changed
-- Raise the minimum Rust version (MSRV) to 1.95.0. Update dependencies, including `parking_lot` 0.13.
+- Raise the minimum Rust version (MSRV) to 1.95.0. Update dependencies, including `cln-rpc` 0.8, `cln-plugin` 0.8, and `parking_lot` 0.13.
 - Run up to 16 NWC requests at the same time per connection. Slow payments no longer block other requests such as `get_balance` or `lookup_invoice`.
 - Limit `list_transactions` responses to ~63 KiB (down from 128 KiB). This fits within the 65,535-byte NIP-44v2 plaintext limit.
 
