@@ -31,17 +31,15 @@ pub const MIN_FEE_RESERVE_MSAT: u64 = 5_000;
 
 pub fn compute_listpay_fees_paid(
     status: ListpaysPaysStatus,
-    amount_sent_msat: Option<u64>,
+    amount_sent_msat: u64,
     amount_msat: u64,
 ) -> Result<u64, anyhow::Error> {
     if status != ListpaysPaysStatus::COMPLETE {
         return Ok(0);
     }
-    let amt_sent =
-        amount_sent_msat.ok_or_else(|| anyhow!("missing amount_sent_msat in completed payment"))?;
-    amt_sent.checked_sub(amount_msat).ok_or_else(|| {
+    amount_sent_msat.checked_sub(amount_msat).ok_or_else(|| {
         anyhow!(
-            "amount_sent_msat ({amt_sent}) is less than amount ({amount_msat}) in completed payment"
+            "amount_sent_msat ({amount_sent_msat}) is less than amount ({amount_msat}) in completed payment"
         )
     })
 }
@@ -458,25 +456,20 @@ fn test_budget_reservations() {
 #[test]
 fn test_compute_listpay_fees_paid() {
     assert_eq!(
-        compute_listpay_fees_paid(ListpaysPaysStatus::COMPLETE, Some(1_050), 1_000).unwrap(),
+        compute_listpay_fees_paid(ListpaysPaysStatus::COMPLETE, 1_050, 1_000).unwrap(),
         50
     );
     assert_eq!(
-        compute_listpay_fees_paid(ListpaysPaysStatus::COMPLETE, Some(1_000), 1_000).unwrap(),
+        compute_listpay_fees_paid(ListpaysPaysStatus::COMPLETE, 1_000, 1_000).unwrap(),
         0
     );
-    assert!(compute_listpay_fees_paid(ListpaysPaysStatus::COMPLETE, Some(500), 1_000).is_err());
-    assert!(compute_listpay_fees_paid(ListpaysPaysStatus::COMPLETE, None, 1_000).is_err());
+    assert!(compute_listpay_fees_paid(ListpaysPaysStatus::COMPLETE, 500, 1_000).is_err());
     assert_eq!(
-        compute_listpay_fees_paid(ListpaysPaysStatus::FAILED, Some(0), 1_000).unwrap(),
-        0
-    );
-    assert_eq!(
-        compute_listpay_fees_paid(ListpaysPaysStatus::PENDING, Some(0), 1_000).unwrap(),
+        compute_listpay_fees_paid(ListpaysPaysStatus::FAILED, 0, 1_000).unwrap(),
         0
     );
     assert_eq!(
-        compute_listpay_fees_paid(ListpaysPaysStatus::PENDING, None, 1_000).unwrap(),
+        compute_listpay_fees_paid(ListpaysPaysStatus::PENDING, 0, 1_000).unwrap(),
         0
     );
 }

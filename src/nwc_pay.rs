@@ -3,7 +3,7 @@ use cln_rpc::{
     ClnRpc,
     RpcError,
     model::{
-        requests::{DecodeRequest, PayRequest, XpayRequest},
+        requests::{DecodeRequest, XpayRequest},
         responses::DecodeResponse,
     },
     primitives::{Amount, Secret},
@@ -323,6 +323,7 @@ async fn pay_with_xpay(
             amount_msat: params.amount.map(Amount::from_msat),
             maxdelay: None,
             maxfee: None,
+            maxparts: None,
             partial_msat: None,
             retry_for: None,
             layers: None,
@@ -341,10 +342,13 @@ async fn pay_with_xpay(
     ))
 }
 
+#[allow(deprecated)]
 async fn pay_with_legacy(
     pay_rpc: &mut ClnRpc,
     params: &nip47::PayInvoiceRequest,
 ) -> Result<(u64, u64, Secret), RpcError> {
+    use cln_rpc::model::requests::PayRequest;
+
     let payment_result = pay_rpc
         .call_typed(&PayRequest {
             amount_msat: params.amount.map(Amount::from_msat),

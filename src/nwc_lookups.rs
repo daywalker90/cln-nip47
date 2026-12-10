@@ -150,13 +150,7 @@ async fn lookup_invoice(
         };
         let list_pay = pays
             .into_iter()
-            .max_by_key(|p| {
-                (
-                    status_priority(p.status),
-                    p.created_at,
-                    p.created_index.unwrap_or(0),
-                )
-            })
+            .max_by_key(|p| (status_priority(p.status), p.created_at, p.created_index))
             .unwrap();
 
         return make_lookup_response_from_listpays(&mut rpc, list_pay).await;
@@ -737,7 +731,7 @@ async fn collect_pays(
 
     // Newest first.
     let mut pays = pays;
-    pays.sort_by_key(|p| Reverse((p.created_at, p.created_index.unwrap_or(0))));
+    pays.sort_by_key(|p| Reverse((p.created_at, p.created_index)));
 
     let mut out = Vec::new();
     for pay in pays {
@@ -745,13 +739,13 @@ async fn collect_pays(
             break;
         }
         if let Some(u) = until {
-            if pay.created_at > u {
+            if u64::from(pay.created_at) > u {
                 continue;
             }
         }
         if let Some(f) = from {
             // Newest first, so the rest are also out of range.
-            if pay.created_at < f {
+            if u64::from(pay.created_at) < f {
                 break;
             }
         }
@@ -1173,15 +1167,12 @@ async fn make_lookup_response_from_listpays(
         list_pay.description
     };
 
-    let fees_paid = compute_listpay_fees_paid(
-        list_pay.status,
-        list_pay.amount_sent_msat.map(|a| a.msat()),
-        amount,
-    )
-    .map_err(|e| nip47::NIP47Error {
-        code: nip47::ErrorCode::Internal,
-        message: e.to_string(),
-    })?;
+    let fees_paid =
+        compute_listpay_fees_paid(list_pay.status, list_pay.amount_sent_msat.msat(), amount)
+            .map_err(|e| nip47::NIP47Error {
+                code: nip47::ErrorCode::Internal,
+                message: e.to_string(),
+            })?;
     let preimage = list_pay.preimage.map(|p| hex::encode(p.to_vec()));
 
     let state = match list_pay.status {
@@ -1199,9 +1190,11 @@ async fn make_lookup_response_from_listpays(
         payment_hash: list_pay.payment_hash.to_string(),
         amount,
         fees_paid,
-        created_at: Timestamp::from_secs(list_pay.created_at),
+        created_at: Timestamp::from_secs(u64::from(list_pay.created_at)),
         expires_at: None,
-        settled_at: list_pay.completed_at.map(Timestamp::from_secs),
+        settled_at: list_pay
+            .completed_at
+            .map(|ts| Timestamp::from_secs(u64::from(ts))),
         metadata: None,
         state: Some(state),
     })

@@ -4,7 +4,7 @@ use cln_plugin::Plugin;
 use cln_rpc::{
     ClnRpc,
     RpcError,
-    model::requests::{KeysendRequest, XkeysendRequest},
+    model::requests::XkeysendRequest,
     primitives::{Amount, PublicKey, Secret, TlvEntry, TlvStream},
 };
 use nostr::nips::nip47::{self};
@@ -191,11 +191,14 @@ async fn xkeysend(
     ))
 }
 
+#[allow(deprecated)]
 async fn keysend(
     pay_rpc: &mut ClnRpc,
     params: &nip47::PayKeysendRequest,
     pubkey: PublicKey,
 ) -> Result<(u64, u64, Secret), RpcError> {
+    use cln_rpc::model::requests::KeysendRequest;
+
     let mut extratlvs = TlvStream {
         entries: Vec::new(),
     };

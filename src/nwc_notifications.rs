@@ -298,16 +298,16 @@ async fn make_payment_sent_from_listpays(
     let description;
     let description_hash;
     let amount;
-    let created_at = Timestamp::from_secs(pay.created_at);
+    let created_at = Timestamp::from_secs(u64::from(pay.created_at));
     let preimage = hex::encode(
         pay.preimage
             .ok_or_else(|| anyhow!("missing preimage from paid invoice"))?
             .to_vec(),
     );
-    let settled_at = Timestamp::from_secs(
+    let settled_at = Timestamp::from_secs(u64::from(
         pay.completed_at
             .ok_or_else(|| anyhow!("complete payment missing completed_at time"))?,
-    );
+    ));
 
     if invstring.is_empty() {
         description = pay.description.clone();
@@ -362,8 +362,7 @@ async fn make_payment_sent_from_listpays(
         };
     }
 
-    let fees_paid =
-        compute_listpay_fees_paid(pay.status, pay.amount_sent_msat.map(|a| a.msat()), amount)?;
+    let fees_paid = compute_listpay_fees_paid(pay.status, pay.amount_sent_msat.msat(), amount)?;
 
     let state = match pay.status {
         ListpaysPaysStatus::PENDING => nip47::TransactionState::Pending,
