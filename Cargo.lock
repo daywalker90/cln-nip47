@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "cln-nip47"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "cln-plugin",
