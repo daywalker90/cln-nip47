@@ -12,8 +12,9 @@ use cln_plugin::{
 };
 use cln_rpc::{
     ClnRpc,
+    Notification,
     model::{
-        requests::{DecodeRequest, ListdatastoreRequest},
+        requests::{DecodeRequest, ListconfigsRequest, ListdatastoreRequest},
         responses::DecodeType,
     },
 };
@@ -22,7 +23,6 @@ use nwc::run_nwc;
 use nwc_notifications::{payment_received_handler, payment_sent_handler};
 use parse::read_startup_options;
 use rpc::{nwc_budget, nwc_create, nwc_list, nwc_revoke};
-use serde_json::json;
 use structs::PluginState;
 use tokio::time;
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
@@ -157,15 +157,10 @@ async fn main() -> Result<(), anyhow::Error> {
         match load_nwcs(plugin.clone(), &mut rpc).await {
             Ok(()) => log::info!("All NWC's loaded"),
             Err(e) => {
-                // `log::*` messages right before exiting are dropped in cln-plugin 0.7;
-                // revisit once updated to cln-plugin 0.8+.
-                println!(
-                    "{}",
-                    serde_json::json!({"jsonrpc": "2.0",
-                              "method": "log",
-                              "params": {"level":"warn", "message":e.to_string()}})
-                );
-                return Err(anyhow!(e));
+                log::warn!("{e}");
+                let _ = plugin.shutdown();
+                let _ = plugin.join().await;
+                return Err(e);
             }
         }
     }
@@ -192,8 +187,12 @@ async fn main() -> Result<(), anyhow::Error> {
 
 async fn shutdown_handler(
     plugin: Plugin<PluginState>,
-    _args: serde_json::Value,
+    args: serde_json::Value,
 ) -> Result<(), anyhow::Error> {
+    let notif: Notification = serde_json::from_value(args)?;
+    if !matches!(notif, Notification::Shutdown(_)) {
+        return Err(anyhow!("Wrong notification type, expected shutdown"));
+    }
     let mut locked_handles = plugin.state().handles.lock().await;
     for (_x, wallet_service) in locked_handles.drain() {
         wallet_service.client.shutdown().await;
@@ -343,10 +342,20 @@ async fn check_hold_support(plugin: Plugin<PluginState>) -> Result<(), anyhow::E
     let (hold_grpc_host_response, hold_grpc_port_response) = {
         let mut rpc = plugin.state().rpc_lock.lock().await;
         let host: serde_json::Value = rpc
-            .call_raw("listconfigs", &json!({"config": "hold-grpc-host"}))
+            .call_raw(
+                "listconfigs",
+                &ListconfigsRequest {
+                    config: Some("hold-grpc-host".to_owned()),
+                },
+            )
             .await?;
         let port: serde_json::Value = rpc
-            .call_raw("listconfigs", &json!({"config": "hold-grpc-port"}))
+            .call_raw(
+                "listconfigs",
+                &ListconfigsRequest {
+                    config: Some("hold-grpc-port".to_owned()),
+                },
+            )
             .await?;
         (host, port)
     };
