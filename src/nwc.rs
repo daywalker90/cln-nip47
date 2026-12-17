@@ -1,7 +1,11 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::anyhow;
-use cln_plugin::Plugin;
+use cln_plugin::{Plugin, messages::Configuration};
 use futures::StreamExt;
 use nostr::{
     event::{Event, EventBuilder, EventId, FinalizeEventAsync, Kind, Tag},
@@ -13,6 +17,7 @@ use nostr::{
 use nostr_sdk::{
     client::{self, Client, ClientNotification},
     error::Error,
+    proxy::Proxy,
     relay::RelayStatus,
 };
 use tokio::{sync::Semaphore, time};
@@ -40,6 +45,29 @@ use crate::{
     },
 };
 
+/// Relay connections follow lightningd's `proxy` and `always-use-proxy`:
+/// every relay goes through the proxy when `always-use-proxy` is set,
+/// otherwise only `.onion` relays do.
+fn relay_proxy(config: &Configuration) -> Result<Option<Proxy>, Error> {
+    let Some(info) = &config.proxy else {
+        return Ok(None);
+    };
+    let ip: IpAddr = info
+        .address
+        .parse()
+        .map_err(|e| Error::other(format!("Unsupported proxy address `{}`: {e}", info.address)))?;
+    let port = u16::try_from(info.port)
+        .map_err(|e| Error::other(format!("Invalid proxy port `{}`: {e}", info.port)))?;
+    let addr = SocketAddr::new(ip, port);
+    if config.always_use_proxy.unwrap_or(false) {
+        log::info!("Connecting to all relays through proxy {addr}");
+        Ok(Some(Proxy::all(addr)))
+    } else {
+        log::debug!("Connecting to .onion relays through proxy {addr}");
+        Ok(Some(Proxy::onion(addr)))
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub async fn run_nwc(
     plugin: Plugin<PluginState>,
@@ -49,7 +77,10 @@ pub async fn run_nwc(
     let wallet_keys = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
     let client_keys = Keys::new(nwc_store.uri.secret.clone());
 
-    let nostr_client = Client::new();
+    let nostr_client = match relay_proxy(&plugin.configuration())? {
+        Some(proxy) => Client::builder().proxy(proxy).build(),
+        None => Client::new(),
+    };
 
     log::debug!("relay_count:{}", nwc_store.uri.relays.len());
 
