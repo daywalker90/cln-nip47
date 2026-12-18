@@ -46,6 +46,12 @@ from util import generate_random_label, get_hold, get_plugin  # noqa: F401
 
 LOGGER = logging.getLogger(__name__)
 
+RELAY_BROKEN_LOG = (
+    r"Relay (sender|receiver) exited with error"
+    r"|Can't close WebSocket connection"
+    r"|Connection failed"
+)
+
 
 Action = Union[  # noqa: UP007
     Callable[[], Awaitable[None]],
@@ -145,7 +151,7 @@ async def test_get_balance(nostr_relay, node_factory, get_plugin):  # noqa: F811
             {
                 "plugin": get_plugin,
                 "nip47-relays": url,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
             {"log-level": "debug"},
         ],
@@ -196,7 +202,7 @@ async def test_get_info(nostr_relay, node_factory, get_plugin):  # noqa: F811
             "plugin": get_plugin,
             "nip47-relays": url,
         },
-        broken_log=r"Relay receiver exited with error|Connection failed",
+        broken_log=RELAY_BROKEN_LOG,
     )
     node_get_info = l1.rpc.call("getinfo", {})
     uri_str = l1.rpc.call("nip47-create", ["test1", 3000])["uri"]
@@ -301,7 +307,7 @@ async def test_make_invoice(nostr_relay, node_factory, get_plugin):  # noqa: F81
             "plugin": get_plugin,
             "nip47-relays": url,
         },
-        broken_log=r"Relay receiver exited with error|Connection failed",
+        broken_log=RELAY_BROKEN_LOG,
     )
     uri_str = l1.rpc.call("nip47-create", ["test1", 3000])["uri"]
     LOGGER.info(uri_str)
@@ -388,7 +394,7 @@ async def test_pay_keysend(nostr_relay, node_factory, get_plugin):  # noqa: F811
             {
                 "plugin": get_plugin,
                 "nip47-relays": url,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
             {"log-level": "debug"},
             {"log-level": "debug"},
@@ -446,7 +452,7 @@ async def test_lookup_invoice(nostr_relay, node_factory, get_plugin):  # noqa: F
             {
                 "plugin": get_plugin,
                 "nip47-relays": url,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
             {"log-level": "debug"},
             {"log-level": "debug"},
@@ -672,7 +678,7 @@ async def test_list_transactions(nostr_relay, node_factory, get_plugin):  # noqa
             {
                 "plugin": get_plugin,
                 "nip47-relays": url,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
             {"log-level": "debug"},
         ],
@@ -777,7 +783,7 @@ async def test_notifications(nostr_relay, node_factory, get_plugin):  # noqa: F8
             {
                 "plugin": get_plugin,
                 "nip47-relays": url,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
             {"log-level": "debug"},
             {"plugin": get_plugin, "nip47-relays": url},
@@ -953,7 +959,7 @@ async def test_pay_invoice(nostr_relay, node_factory, get_plugin):  # noqa: F811
             {
                 "plugin": get_plugin,
                 "nip47-relays": url,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
             {"log-level": "debug"},
         ],
@@ -1019,7 +1025,7 @@ async def test_persistency(nostr_relay, node_factory, get_plugin):  # noqa: F811
             {
                 "plugin": get_plugin,
                 "nip47-relays": url,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
             {"log-level": "debug"},
         ],
@@ -1177,7 +1183,7 @@ async def test_budget_command(nostr_relay, node_factory, get_plugin):  # noqa: F
             {
                 "plugin": get_plugin,
                 "nip47-relays": url,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
             {"log-level": "debug"},
         ],
@@ -1289,11 +1295,11 @@ async def test_budget_command(nostr_relay, node_factory, get_plugin):  # noqa: F
 
 @pytest.mark.asyncio
 async def test_hold_invoice(
+    nostr_relay,
     node_factory,
     executor,
     get_plugin,  # noqa: F811
     get_hold,  # noqa: F811
-    nostr_relay,
 ):
     url = nostr_relay
     l1, l2 = node_factory.line_graph(
@@ -1310,7 +1316,7 @@ async def test_hold_invoice(
                 "hold-grpc-port": node_factory.get_unused_port(),
                 "nip47-relays": url,
                 "may_reconnect": True,
-                "broken_log": r"Relay receiver exited with error|Connection failed",
+                "broken_log": RELAY_BROKEN_LOG,
             },
         ],
     )
@@ -1852,10 +1858,10 @@ async def test_hold_invoice(
 
 @pytest.mark.asyncio
 async def test_hold_invoice_expiry(
+    nostr_relay,
     node_factory,
     get_plugin,  # noqa: F811
     get_hold,  # noqa: F811
-    nostr_relay,
 ):
     url = nostr_relay
     l2 = node_factory.get_node(
@@ -1865,7 +1871,7 @@ async def test_hold_invoice_expiry(
             "hold-grpc-port": node_factory.get_unused_port(),
             "nip47-relays": url,
         },
-        broken_log=r"Relay receiver exited with error|Connection failed",
+        broken_log=RELAY_BROKEN_LOG,
     )
     uri_res = l2.rpc.call("nip47-create", ["test1", 3010])
     uri_str = uri_res["uri"]
@@ -2024,7 +2030,7 @@ async def test_proxy_always_use_proxy(nostr_relay, node_factory, get_plugin):  #
                 "always-use-proxy": True,
                 "nip47-relays": f"ws://relay.example.test:{relay_port}",
             },
-            broken_log=r"Relay receiver exited with error|Connection failed",
+            broken_log=RELAY_BROKEN_LOG,
         )
         assert l1.daemon.is_in_log(
             re.escape(
@@ -2050,7 +2056,7 @@ async def test_proxy_always_use_proxy(nostr_relay, node_factory, get_plugin):  #
             "always-use-proxy": True,
             "nip47-relays": nostr_relay,
         },
-        broken_log=r"Relay receiver exited with error|Connection failed",
+        broken_log=RELAY_BROKEN_LOG,
     )
     assert l2.daemon.is_in_log(
         re.escape(
@@ -2087,7 +2093,7 @@ async def test_proxy_onion_only(nostr_relay, node_factory, get_plugin):  # noqa:
                 "proxy": f"127.0.0.1:{proxy_port}",
                 "nip47-relays": f"ws://{onion_host}:{relay_port}",
             },
-            broken_log=r"Relay receiver exited with error|Connection failed",
+            broken_log=RELAY_BROKEN_LOG,
         )
         assert l1.daemon.is_in_log(
             re.escape(

@@ -5,11 +5,12 @@ import shutil
 from pathlib import Path
 import subprocess
 from pyln.testing.fixtures import *  # noqa: F403
+from pyln.testing.utils import drop_unused_port, reserve_unused_port
 
 
 @pytest.fixture
-def nostr_relay(worker_id, node_factory):
-    port = node_factory.get_unused_port()
+def nostr_relay(worker_id):
+    port = reserve_unused_port()
 
     config_path = Path(__file__).parent / "config.toml"
     if not config_path.exists():
@@ -48,3 +49,5 @@ def nostr_relay(worker_id, node_factory):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        drop_unused_port(port)
+        shutil.rmtree(temp_dir, ignore_errors=True)
