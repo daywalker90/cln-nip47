@@ -6,7 +6,7 @@ use nostr::{
     nips::nip47::NostrWalletConnectUri,
     types::RelayUrl,
 };
-use nostr_sdk::client::Client;
+use nostr_sdk::{client::Client, proxy::Proxy};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tonic::transport::Channel;
@@ -47,6 +47,7 @@ pub struct Config {
     pub relays: Vec<RelayUrl>,
     pub has_xkeysend: bool,
     pub has_xpay: bool,
+    pub proxy: Option<Proxy>,
 }
 impl Config {
     pub fn default() -> Config {
@@ -54,6 +55,7 @@ impl Config {
             relays: Vec::new(),
             has_xkeysend: false,
             has_xpay: false,
+            proxy: None,
         }
     }
 }

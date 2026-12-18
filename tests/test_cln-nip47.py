@@ -1,16 +1,20 @@
 # ruff: noqa: DTZ005
 
 import asyncio
+import contextlib
 import hashlib
 import inspect
 import json
 import logging
+import re
 import secrets
+import socket
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any, Union
+from urllib.parse import urlparse
 
 import pytest
 from nostr_sdk import (
@@ -1920,3 +1924,182 @@ async def test_hold_invoice_expiry(
     # invoice's expiry instead of hanging, and must not send a spurious
     # accepted notification.
     l2.daemon.wait_for_log("was not accepted, skipping notification", timeout=20)
+
+
+@contextlib.asynccontextmanager
+async def socks5_forwarder(target_host: str, target_port: int):
+    seen_targets: list[tuple[str, int]] = []
+    active_writers: set[asyncio.StreamWriter] = set()
+
+    async def pipe(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        except (ConnectionError, asyncio.CancelledError):
+            pass
+        finally:
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+
+    async def handle_client(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        active_writers.add(writer)
+        up_writer: asyncio.StreamWriter | None = None
+        try:
+            ver, nmethods = await reader.readexactly(2)
+            assert ver == 5
+            await reader.readexactly(nmethods)
+            writer.write(b"\x05\x00")
+            await writer.drain()
+
+            ver, cmd, _rsv, atyp = await reader.readexactly(4)
+            assert ver == 5
+            assert cmd == 1
+            if atyp == 1:
+                host = socket.inet_ntoa(await reader.readexactly(4))
+            elif atyp == 3:
+                length = (await reader.readexactly(1))[0]
+                host = (await reader.readexactly(length)).decode()
+            elif atyp == 4:
+                host = socket.inet_ntop(socket.AF_INET6, await reader.readexactly(16))
+            else:
+                raise ValueError(f"Unsupported SOCKS5 atyp: {atyp}")
+            port = int.from_bytes(await reader.readexactly(2), "big")
+            seen_targets.append((host, port))
+
+            up_reader, up_writer = await asyncio.open_connection(
+                target_host, target_port
+            )
+            active_writers.add(up_writer)
+            writer.write(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")
+            await writer.drain()
+
+            await asyncio.gather(
+                pipe(reader, up_writer),
+                pipe(up_reader, writer),
+            )
+        except (asyncio.IncompleteReadError, ConnectionError, asyncio.CancelledError):
+            pass
+        finally:
+            active_writers.discard(writer)
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+            if up_writer is not None:
+                active_writers.discard(up_writer)
+                up_writer.close()
+                with contextlib.suppress(Exception):
+                    await up_writer.wait_closed()
+
+    server = await asyncio.start_server(handle_client, "127.0.0.1", 0)
+    proxy_port = server.sockets[0].getsockname()[1]
+    try:
+        yield proxy_port, seen_targets
+    finally:
+        server.close()
+        for writer in list(active_writers):
+            writer.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_proxy_always_use_proxy(nostr_relay, node_factory, get_plugin):  # noqa: F811
+    relay_port = urlparse(nostr_relay).port
+    assert relay_port is not None
+
+    # Non-local relay host must be routed through lightningd's SOCKS5 proxy
+    async with socks5_forwarder("127.0.0.1", relay_port) as (
+        proxy_port,
+        seen_targets,
+    ):
+        l1 = node_factory.get_node(
+            options={
+                "plugin": get_plugin,
+                "proxy": f"127.0.0.1:{proxy_port}",
+                "always-use-proxy": True,
+                "nip47-relays": f"ws://relay.example.test:{relay_port}",
+            },
+            broken_log=r"Relay receiver exited with error|Connection failed",
+        )
+        assert l1.daemon.is_in_log(
+            re.escape(
+                f"Connecting to non-local relays through proxy 127.0.0.1:{proxy_port}"
+            )
+        )
+        uri_str = l1.rpc.call("nip47-create", ["proxied"])["uri"]
+        uri = NostrWalletConnectUri.parse(uri_str)
+
+        client = Client()
+        await client.add_relay(RelayUrl.parse(nostr_relay))
+        await client.connect()
+        await fetch_info_event(client, uri)
+
+        assert ("relay.example.test", relay_port) in seen_targets
+
+    # Loopback relay must bypass even a dead proxy when always-use-proxy=true
+    dead_proxy_port = node_factory.get_unused_port()
+    l2 = node_factory.get_node(
+        options={
+            "plugin": get_plugin,
+            "proxy": f"127.0.0.1:{dead_proxy_port}",
+            "always-use-proxy": True,
+            "nip47-relays": nostr_relay,
+        },
+        broken_log=r"Relay receiver exited with error|Connection failed",
+    )
+    assert l2.daemon.is_in_log(
+        re.escape(
+            f"Connecting to non-local relays through proxy 127.0.0.1:{dead_proxy_port}"
+        )
+    )
+    node_get_info = l2.rpc.call("getinfo", {})
+    uri_str = l2.rpc.call("nip47-create", ["local"])["uri"]
+    uri = NostrWalletConnectUri.parse(uri_str)
+
+    client2 = Client()
+    await client2.add_relay(RelayUrl.parse(nostr_relay))
+    await client2.connect()
+    await fetch_info_event(client2, uri)
+
+    nwc = NostrWalletConnect(uri)
+    info = await nwc.get_info()
+    assert info.pubkey == node_get_info["id"]
+
+
+@pytest.mark.asyncio
+async def test_proxy_onion_only(nostr_relay, node_factory, get_plugin):  # noqa: F811
+    relay_port = urlparse(nostr_relay).port
+    assert relay_port is not None
+    onion_host = "2jsnlhfnelig5acq6iacydmzdbdmg7xwunm4xl6qwbvzacw4lwrjmlyd.onion"
+
+    async with socks5_forwarder("127.0.0.1", relay_port) as (
+        proxy_port,
+        seen_targets,
+    ):
+        l1 = node_factory.get_node(
+            options={
+                "plugin": get_plugin,
+                "proxy": f"127.0.0.1:{proxy_port}",
+                "nip47-relays": f"ws://{onion_host}:{relay_port}",
+            },
+            broken_log=r"Relay receiver exited with error|Connection failed",
+        )
+        assert l1.daemon.is_in_log(
+            re.escape(
+                f"Connecting to .onion relays through proxy 127.0.0.1:{proxy_port}"
+            )
+        )
+        uri_str = l1.rpc.call("nip47-create", ["onion"])["uri"]
+        uri = NostrWalletConnectUri.parse(uri_str)
+
+        client = Client()
+        await client.add_relay(RelayUrl.parse(nostr_relay))
+        await client.connect()
+        await fetch_info_event(client, uri)
+
+        assert (onion_host, relay_port) in seen_targets
