@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Route relay connections through `lightningd`'s `proxy`. When `always-use-proxy` is `true`, the plugin routes non-local relays through the proxy. Loopback, private LAN, and VPN/CGNAT relays still connect directly. When `always-use-proxy` is `false`, the plugin routes only `.onion` relays through the proxy.
+
 ## [0.2.3] 2026-12-10
 
 ### Changed

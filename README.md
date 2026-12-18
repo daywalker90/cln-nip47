@@ -74,6 +74,12 @@ Each NWC uses a separate public key. The `list_transactions` method can return l
 
 For a private relay, you can use [nostr-rs-relay](https://github.com/scsibug/nostr-rs-relay). Set `pubkey_whitelist` to both `clientkey_public` and `walletkey_public`. Both `nip47-create` and `nip47-list` return these keys.
 
+### Proxy
+Relay connections follow `lightningd`'s `proxy` and `always-use-proxy` settings:
+* If `proxy` is set and `always-use-proxy` is `true`, the plugin routes non-local relays through the proxy. Relays on loopback (`localhost`, `127.0.0.0/8`, `::1`), private LAN (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`), or VPN/CGNAT (`100.64.0.0/10`) addresses connect directly.
+* If `proxy` is set and `always-use-proxy` is `false`, the plugin routes only `.onion` relays through the proxy.
+* If `proxy` is not set, all relays connect directly.
+
 ## Options
 * `nip47-relays`: Set a relay for new NWCs. Repeat this option to add multiple relays. Each NWC saves the current `nip47-relays` when you create it. Later changes to `nip47-relays` do not affect existing NWCs. If you do not set this option, the plugin uses these default relays:
   * `wss://nos.lol`

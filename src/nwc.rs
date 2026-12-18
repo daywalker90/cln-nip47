@@ -49,7 +49,11 @@ pub async fn run_nwc(
     let wallet_keys = Keys::new(SecretKey::from_hex(&nwc_store.walletkey)?);
     let client_keys = Keys::new(nwc_store.uri.secret.clone());
 
-    let nostr_client = Client::new();
+    let proxy = plugin.state().config.lock().proxy.clone();
+    let nostr_client = match proxy {
+        Some(proxy) => Client::builder().proxy(proxy).build(),
+        None => Client::new(),
+    };
 
     log::debug!("relay_count:{}", nwc_store.uri.relays.len());
 
